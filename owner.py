@@ -56,6 +56,7 @@ def menu_kb() -> InlineKeyboardMarkup:
         ("🎾 Теннис", "own_tennis"),
         ("🏛 Пальмира: кого объявили", "pal_home"),
         ("🏆 Конкурс", "konk_home"),
+        ("💳 График платежей", "bill_home"),
         ("📂 Материалы: править и удалять", "admin_content"),
         ("🖼 Картины", "admin_art"),
         ("📚 Книги", "admin_books"),

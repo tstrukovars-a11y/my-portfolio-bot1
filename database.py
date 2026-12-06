@@ -7076,3 +7076,94 @@ async def konkurs_forget_guests() -> int:
             f"SELECT COUNT(*) FROM {SCHEMA}.konkurs_invites")
         await conn.execute(f"TRUNCATE {SCHEMA}.konkurs_invites")
     return int(gone or 0)
+
+
+# =====================================================================
+# ГРАФИК ПЛАТЕЖЕЙ: ПОДПИСКИ, ХОСТИНГ, ДОМЕНЫ
+# =====================================================================
+#
+# Списания за хостинг и подписки приходят по одному, в разные дни, в
+# разных валютах, и каждое по отдельности кажется мелким. Вместе они и
+# есть вся стоимость дела, а увидеть её можно только списком.
+#
+# Храним день платежа, а не точную дату: у подписок он один и тот же
+# каждый месяц, а календарь на год вперёд пришлось бы вести руками.
+
+async def ensure_bills_table():
+    pool = await get_pool()
+    async with pool.acquire() as conn:
+        await conn.execute(f"""
+        CREATE TABLE IF NOT EXISTS {SCHEMA}.bills (
+            id SERIAL PRIMARY KEY,
+            title TEXT NOT NULL,
+            amount NUMERIC(12, 2) NOT NULL DEFAULT 0,
+            currency TEXT NOT NULL DEFAULT 'USD',
+            period TEXT NOT NULL DEFAULT 'month',   -- month | year
+            day INTEGER NOT NULL DEFAULT 1,         -- число месяца
+            month INTEGER,                          -- для годовых: месяц
+            note TEXT,
+            active BOOLEAN DEFAULT TRUE,
+            notified_on DATE,                       -- за какой день уже предупредили
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )""")
+
+
+async def bill_add(title: str, amount: float, currency: str, period: str,
+                   day: int, month=None, note: str = "") -> int:
+    await ensure_bills_table()
+    pool = await get_pool()
+    async with pool.acquire() as conn:
+        return await conn.fetchval(f"""
+            INSERT INTO {SCHEMA}.bills
+                (title, amount, currency, period, day, month, note)
+            VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id
+        """, title[:80], amount, (currency or "USD").upper()[:4],
+            period, max(1, min(28, int(day))), month, note[:200])
+
+
+async def bills_all(only_active: bool = True) -> list:
+    await ensure_bills_table()
+    pool = await get_pool()
+    async with pool.acquire() as conn:
+        rows = await conn.fetch(
+            f"SELECT * FROM {SCHEMA}.bills "
+            + ("WHERE active " if only_active else "")
+            + "ORDER BY day, id")
+    return [dict(r) for r in rows]
+
+
+async def bill_one(bill_id: int):
+    await ensure_bills_table()
+    pool = await get_pool()
+    async with pool.acquire() as conn:
+        row = await conn.fetchrow(
+            f"SELECT * FROM {SCHEMA}.bills WHERE id = $1", bill_id)
+    return dict(row) if row else None
+
+
+async def bill_update(bill_id: int, **fields) -> bool:
+    allowed = ("title", "amount", "currency", "period", "day", "month",
+               "note", "active", "notified_on")
+    sets, args = [], []
+    for key, value in fields.items():
+        if key in allowed:
+            sets.append(f"{key} = ${len(args) + 2}")
+            args.append(value)
+    if not sets:
+        return False
+    await ensure_bills_table()
+    pool = await get_pool()
+    async with pool.acquire() as conn:
+        done = await conn.execute(
+            f"UPDATE {SCHEMA}.bills SET {', '.join(sets)} WHERE id = $1",
+            bill_id, *args)
+    return done.endswith("1")
+
+
+async def bill_delete(bill_id: int) -> bool:
+    await ensure_bills_table()
+    pool = await get_pool()
+    async with pool.acquire() as conn:
+        done = await conn.execute(
+            f"DELETE FROM {SCHEMA}.bills WHERE id = $1", bill_id)
+    return done.endswith("1")
