@@ -66,9 +66,37 @@ SCHEDULE = [
 WEEKEND_LATER = {"morning": 60, "results": 60, "tennis": 60}
 
 
+# Своё время выхода, назначенное владелицей. Держим в памяти, а не
+# читаем базу: сетка перебирается каждые пять минут и при каждом показе,
+# а меняется раз в месяц. Поднимается при старте (owner.load_times) и
+# правится кнопкой.
+#
+# Расписание в коде остаётся: оно — значение по умолчанию. Пустая
+# настройка означает «как было», а не «не выходит никогда».
+TIMES_KEY = "digest_times"
+TIMES = {}
+
+
+def at_of(slot: str, default_at: str) -> str:
+    """Время выхода слота: назначенное либо из сетки в коде"""
+    return TIMES.get(slot, default_at)
+
+
+def set_times(mapping) -> None:
+    TIMES.clear()
+    TIMES.update({s: t for s, t in (mapping or {}).items()
+                  if s in {x[1] for x in SCHEDULE}})
+
+
+def schedule_now() -> list:
+    """Сетка дня с учётом назначенного времени, по возрастанию"""
+    return sorted(((at_of(slot, at), slot, greeting)
+                   for at, slot, greeting in SCHEDULE), key=lambda x: x[0])
+
+
 def _slot_at(at: str, slot: str, now) -> tuple:
     """(час, минута) выхода слота с учётом дня недели"""
-    hh, mm = (int(x) for x in at.split(":"))
+    hh, mm = (int(x) for x in at_of(slot, at).split(":"))
     if now.weekday() >= 5:                    # суббота и воскресенье
         minutes = hh * 60 + mm + WEEKEND_LATER.get(slot, 0)
         hh, mm = divmod(min(minutes, 23 * 60 + 59), 60)
@@ -2922,7 +2950,7 @@ async def digest_command(message: Message, bot: Bot):
         "<b>Сетка дня</b>",
     ]
     today = now.strftime("%Y-%m-%d")
-    for at, slot, _ in SCHEDULE:
+    for at, slot, _ in schedule_now():
         done = await database.get_setting(f"digest_slot_{slot}") == today
         # Названия слотов живут в SLOT_TITLES; свой список здесь был
         # копией, и новый слот в нём не появлялся — в сетке дня светилось
@@ -2976,7 +3004,7 @@ async def digest_command(message: Message, bot: Bot):
     today = now.strftime("%Y-%m-%d")
     off = await paused_slots()
     done, waiting, ahead, holds = [], [], [], []
-    for at, slot, _ in sorted(SCHEDULE, key=lambda x: x[0]):
+    for at, slot, _ in schedule_now():
         name = SLOT_TITLES.get(slot, slot)
         # Поставленный на паузу раздел нельзя считать пропавшим: иначе
         # экран каждый день кричит о сбое, которого нет, и перестаёт

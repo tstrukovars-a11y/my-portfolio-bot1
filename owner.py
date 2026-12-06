@@ -15,10 +15,13 @@
 # диспетчер закрывает их по умолчанию.
 import html
 import logging
+import re
 
 from aiogram import Router, F, Bot
 from aiogram.types import (CallbackQuery, Message, InlineKeyboardMarkup,
                            InlineKeyboardButton)
+from aiogram.fsm.context import FSMContext
+from aiogram.fsm.state import StatesGroup, State
 
 import config
 
@@ -53,6 +56,7 @@ def menu_kb() -> InlineKeyboardMarkup:
     rows = _rows([
         ("📋 Что выйдет сегодня", "own_today"),
         ("📣 Опубликовать сейчас", "own_pub"),
+        ("🗓 Расписание выпуска", "own_plan"),
         ("🎾 Теннис", "own_tennis"),
         ("🏛 Пальмира: кого объявили", "pal_home"),
         ("🏆 Конкурс", "konk_home"),
@@ -74,7 +78,7 @@ def menu_kb() -> InlineKeyboardMarkup:
 def pub_kb() -> InlineKeyboardMarkup:
     import digest
     pairs = []
-    for _, slot, _ in digest.SCHEDULE:
+    for _, slot, _ in digest.schedule_now():
         title = digest.SLOT_TITLES.get(slot, slot)
         pairs.append((title, f"ownpub_{slot}"))
     rows = _rows(pairs)
@@ -157,7 +161,7 @@ async def _today_lines():
     import digest
 
     lines, buttons, taken = [], [], set()
-    for at, slot, _ in digest.SCHEDULE:
+    for at, slot, _ in digest.schedule_now():
         title = digest.SLOT_TITLES.get(slot, slot)
         section = digest.SLOT_SECTION.get(slot)
 
@@ -423,3 +427,167 @@ async def toggle_show(call: CallbackQuery):
         await call.message.edit_reply_markup(reply_markup=show_kb())
     except Exception as e:
         logging.info(f"Меню: клавиатура не перерисовалась — {e}")
+
+
+# ───────────────── расписание и темы выпуска ─────────────────
+#
+# Раньше время выхода жило только в коде, а пауза раздела — в настройке,
+# но дотянуться до неё можно было лишь командой. Теперь обе вещи здесь и
+# обе кнопками.
+#
+# Расписание в коде остаётся значением по умолчанию: пустая настройка
+# означает «как в сетке», а не «не выходит». Сбросить время — значит
+# вернуться к сетке, а не потерять раздел.
+
+TIME_RE = re.compile(r"^([01]?\d|2[0-3])[:.\s]([0-5]\d)$")
+
+PLAN_HEAD = ("🗓 <b>Расписание выпуска</b>\n\n"
+             "⏸ — раздел на паузе: по расписанию не выходит, но кнопкой "
+             "«Опубликовать сейчас» выпускается.\n\n"
+             "Нажмите на строку, чтобы поменять время или снять паузу.")
+
+
+class Planning(StatesGroup):
+    waiting_time = State()
+
+
+async def load_times() -> None:
+    """Поднять назначенное время при старте бота"""
+    import json
+    import digest
+    raw = await database.get_setting(digest.TIMES_KEY) or ""
+    if not raw:
+        return
+    try:
+        digest.set_times(json.loads(raw))
+    except Exception as e:
+        logging.error(f"Расписание выпуска не прочиталось: {e}")
+
+
+async def _save_times() -> None:
+    import json
+    import digest
+    await database.set_setting(digest.TIMES_KEY,
+                               json.dumps(digest.TIMES, ensure_ascii=False))
+
+
+async def plan_kb() -> InlineKeyboardMarkup:
+    import digest
+    off = await digest.paused_slots()
+    rows = []
+    for at, slot, _ in digest.schedule_now():
+        title = digest.SLOT_TITLES.get(slot, slot)
+        mark = "⏸" if slot in off else "🟢"
+        moved = "•" if slot in digest.TIMES else " "
+        rows.append([InlineKeyboardButton(
+            text=f"{mark} {at}{moved} {title[:26]}",
+            callback_data=f"ownplan_{slot}")])
+    rows.append([InlineKeyboardButton(text="⇦ Назад", callback_data="own_menu")])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+@router.callback_query(F.data == "own_plan")
+async def open_plan(call: CallbackQuery):
+    if not await _allowed(call):
+        return
+    await call.answer()
+    await call.message.answer(PLAN_HEAD, reply_markup=await plan_kb())
+
+
+@router.callback_query(F.data.startswith("ownplan_"))
+async def one_slot(call: CallbackQuery):
+    if not await _allowed(call):
+        return
+    import digest
+    slot = call.data[len("ownplan_"):]
+    known = {s: at for at, s, _ in digest.schedule_now()}
+    if slot not in known:
+        await call.answer()
+        return
+    await call.answer()
+    off = slot in await digest.paused_slots()
+    title = digest.SLOT_TITLES.get(slot, slot)
+    lines = [f"<b>{html.escape(title)}</b>", f"Выходит в {known[slot]}"]
+    if slot in digest.TIMES:
+        base = next(at for at, s, _ in digest.SCHEDULE if s == slot)
+        lines.append(f"<i>в сетке было {base}</i>")
+    if off:
+        lines.append("<i>на паузе — по расписанию не выходит</i>")
+    rows = _rows([
+        ("▶️ Вернуть в расписание" if off else "⏸ Поставить на паузу",
+         f"ownpause_{slot}"),
+        ("🕘 Изменить время", f"owntime_{slot}"),
+    ])
+    if slot in digest.TIMES:
+        rows += _rows([("↩️ Вернуть время из сетки", f"ownreset_{slot}")])
+    rows.append([InlineKeyboardButton(text="⇦ К расписанию",
+                                      callback_data="own_plan")])
+    await call.message.answer("\n".join(lines),
+                              reply_markup=InlineKeyboardMarkup(inline_keyboard=rows))
+
+
+@router.callback_query(F.data.startswith("ownpause_"))
+async def toggle_pause(call: CallbackQuery):
+    if not await _allowed(call):
+        return
+    import digest
+    slot = call.data[len("ownpause_"):]
+    now_off = await digest.toggle_pause(slot)
+    await call.answer("На паузе" if now_off else "В расписании")
+    title = digest.SLOT_TITLES.get(slot, slot)
+    await call.message.answer(
+        f"{html.escape(title)} — "
+        + ("на паузе. Кнопкой «Опубликовать сейчас» выйдет всё равно."
+           if now_off else "снова выходит по расписанию."),
+        reply_markup=await plan_kb())
+
+
+@router.callback_query(F.data.startswith("owntime_"))
+async def ask_time(call: CallbackQuery, state: FSMContext):
+    if not await _allowed(call):
+        return
+    await call.answer()
+    slot = call.data[len("owntime_"):]
+    await state.set_state(Planning.waiting_time)
+    await state.update_data(plan_slot=slot)
+    await call.message.answer(
+        "🕘 Во сколько выпускать? Часы и минуты: <code>09:15</code>.\n\n"
+        "Время местное — то же, по которому живёт весь выпуск.")
+
+
+@router.message(Planning.waiting_time)
+async def take_time(message: Message, state: FSMContext):
+    if not config.is_admin(message.from_user.id):
+        return
+    import digest
+    found = TIME_RE.match((message.text or "").strip())
+    if not found:
+        await message.answer("Не разобрала. Нужно так: <code>09:15</code>")
+        return
+    data = await state.get_data()
+    await state.clear()
+    slot = data.get("plan_slot")
+    if slot not in {s for _, s, _ in digest.SCHEDULE}:
+        await message.answer("Раздела нет.", reply_markup=await plan_kb())
+        return
+    digest.TIMES[slot] = f"{int(found.group(1)):02d}:{found.group(2)}"
+    await _save_times()
+    await message.answer(
+        f"✅ {html.escape(digest.SLOT_TITLES.get(slot, slot))} — "
+        f"в {digest.TIMES[slot]}.\n\n"
+        "<i>На выходных утренний блок по-прежнему уезжает на час позже.</i>",
+        reply_markup=await plan_kb())
+
+
+@router.callback_query(F.data.startswith("ownreset_"))
+async def reset_time(call: CallbackQuery):
+    if not await _allowed(call):
+        return
+    import digest
+    slot = call.data[len("ownreset_"):]
+    digest.TIMES.pop(slot, None)
+    await _save_times()
+    await call.answer("Как в сетке")
+    await call.message.answer(
+        f"↩️ {html.escape(digest.SLOT_TITLES.get(slot, slot))} — "
+        "время из сетки.", reply_markup=await plan_kb())

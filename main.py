@@ -733,6 +733,7 @@ async def main():
     # иначе до конца прогрева они видны всем.
     try:
         await owner.load_hidden()
+        await owner.load_times()
     except Exception as e:
         logging.warning(f"Спрятанные разделы не поднялись: {e}")
 
