@@ -57,6 +57,7 @@ def menu_kb() -> InlineKeyboardMarkup:
         ("🏛 Пальмира: кого объявили", "pal_home"),
         ("🏆 Конкурс", "konk_home"),
         ("💳 График платежей", "bill_home"),
+        ("🧩 Что показывать в меню", "own_menu_show"),
         ("📂 Материалы: править и удалять", "admin_content"),
         ("🖼 Картины", "admin_art"),
         ("📚 Книги", "admin_books"),
@@ -349,3 +350,76 @@ async def open_settings(call: CallbackQuery):
     rows = [[InlineKeyboardButton(text="⇦ Назад", callback_data="own_menu")]]
     await call.message.answer("\n".join(lines),
                               reply_markup=InlineKeyboardMarkup(inline_keyboard=rows))
+
+
+# ───────────────── что показывать в главном меню ─────────────────
+#
+# Раздел, который не готов или больше не нужен, раньше убирался только
+# правкой кода. Это значит, что он висел в меню до следующего деплоя —
+# и человек нажимал на пустоту.
+#
+# Прячем, а не удаляем: содержимое остаётся на месте, кнопка просто не
+# рисуется. Вернуть — то же нажатие.
+
+MENU_KEY = "menu_hidden"
+
+SHOW_HEAD = ("🧩 <b>Что показывать в меню</b>\n\n"
+             "Нажатие прячет раздел или возвращает его. Спрятанный "
+             "раздел исчезает из меню и не открывается по старой "
+             "кнопке из переписки.\n\n"
+             "Содержимое не удаляется — его просто не видно.")
+
+
+async def load_hidden() -> None:
+    """Поднять список спрятанного при старте бота"""
+    import inline_kb
+    raw = await database.get_setting(MENU_KEY) or ""
+    inline_kb.set_hidden([x for x in raw.split(",") if x])
+
+
+async def _save_hidden() -> None:
+    import inline_kb
+    await database.set_setting(MENU_KEY, ",".join(sorted(inline_kb.HIDDEN)))
+
+
+def show_kb() -> InlineKeyboardMarkup:
+    import inline_kb
+    rows = []
+    for code, title in inline_kb.HIDEABLE.items():
+        mark = "🚫" if code in inline_kb.HIDDEN else "✅"
+        rows.append([InlineKeyboardButton(text=f"{mark} {title}",
+                                          callback_data=f"ownshow_{code}")])
+    rows.append([InlineKeyboardButton(text="⇦ Назад",
+                                      callback_data="own_menu")])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+@router.callback_query(F.data == "own_menu_show")
+async def open_show(call: CallbackQuery):
+    if not await _allowed(call):
+        return
+    await call.answer()
+    await call.message.answer(SHOW_HEAD, reply_markup=show_kb())
+
+
+@router.callback_query(F.data.startswith("ownshow_"))
+async def toggle_show(call: CallbackQuery):
+    if not await _allowed(call):
+        return
+    import inline_kb
+    code = call.data[len("ownshow_"):]
+    if code not in inline_kb.HIDEABLE:
+        await call.answer()
+        return
+    if code in inline_kb.HIDDEN:
+        inline_kb.HIDDEN.discard(code)
+        said = "показываю"
+    else:
+        inline_kb.HIDDEN.add(code)
+        said = "спрятан"
+    await _save_hidden()
+    await call.answer(f"{inline_kb.HIDEABLE[code]} — {said}")
+    try:
+        await call.message.edit_reply_markup(reply_markup=show_kb())
+    except Exception as e:
+        logging.info(f"Меню: клавиатура не перерисовалась — {e}")

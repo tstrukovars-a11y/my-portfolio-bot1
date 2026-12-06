@@ -118,6 +118,14 @@ async def gate_middleware(handler, event, data):
     if not isinstance(event, CallbackQuery) or not event.data:
         return await handler(event, data)
 
+    # Спрятанный раздел закрыт и по старой кнопке. Кнопку убрали из
+    # меню, но она осталась в переписке у всех, кто открывал бота
+    # раньше, и нажатие по ней работало бы как ни в чём не бывало.
+    import inline_kb
+    if event.data in inline_kb.HIDDEN and not config.is_admin(event.from_user.id):
+        await event.answer("Этого раздела сейчас нет", show_alert=True)
+        return
+
     section = await gate_blocks(event.data)
     if not section:
         return await handler(event, data)

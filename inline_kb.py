@@ -51,6 +51,50 @@ CHANNEL_TITLES_MEMBER = {
 }
 
 
+# Разделы, спрятанные владелицей. Держим в памяти, а не читаем базу на
+# каждую отрисовку: меню рисуется на каждое нажатие, а список меняется
+# раз в месяц. Значение подтягивается при старте и правится кнопкой
+# (owner.py), поэтому в базу ходить незачем.
+#
+# Набор пустой по умолчанию: пока никто ничего не прятал, меню такое,
+# каким было.
+HIDDEN = set()
+
+# Что вообще можно спрятать: callback → как называется для владелицы.
+# Служебное и язык сюда не входят — их не прячут.
+HIDEABLE = {
+    "menu_sport": "🏆 Спорт и путешествия",
+    "menu_creative": "🎨 Творчество",
+    "menu_intellect": "🧠 Интеллект и карьера",
+    "menu_claude": "🤖 Чат AI",
+    "menu_game": "🎮 Интерактив",
+    "menu_vpn": "🔌 Premium VPN",
+    "menu_analytics": "📊 Бизнес-аналитика",
+    "menu_profiles": "💼 Профили: HH & LinkedIn",
+    "subs_open": "🔔 Что присылать лично",
+}
+
+
+def set_hidden(codes) -> None:
+    """Заменить набор спрятанных разделов"""
+    HIDDEN.clear()
+    HIDDEN.update(c for c in codes if c in HIDEABLE)
+
+
+def _visible(rows):
+    """Выбросить строки спрятанных разделов.
+
+    Строка остаётся, если в ней есть хоть одна не спрятанная кнопка:
+    прячем раздел, а не ряд целиком.
+    """
+    out = []
+    for row in rows:
+        kept = [b for b in row if getattr(b, "callback_data", None) not in HIDDEN]
+        if kept:
+            out.append(kept)
+    return out
+
+
 def get_main_menu(lang, is_admin=False, subscribed=False):
     titles = {
         "ru": ["🏆 Спорт и путешествия", "🎨 Творчество", "🧠 Интеллект и карьера", "🤖 Чат AI", "💼 Профили: HH & LinkedIn", "🎮 Интерактив"],
@@ -100,6 +144,10 @@ def get_main_menu(lang, is_admin=False, subscribed=False):
     rows.append([InlineKeyboardButton(
         text=("🔔 Что присылать лично" if lang == "ru"
               else "🔔 Personal updates"), callback_data="subs_open")])
+
+    # Спрятанное владелицей убираем здесь, до служебной кнопки: её
+    # прятать нельзя, иначе до настроек будет не добраться.
+    rows = _visible(rows)
 
     # Служебная кнопка рисуется только владельцу бота
     if is_admin:
