@@ -197,6 +197,26 @@ async def _today_lines():
         lines.append(f"{at} — {title}: {html.escape(name)}")
         buttons.append((f"{at} · {name[:34]}", f"ce_open_{section}_{item_id}"))
 
+    # Разбор, собранный и ждущий вашего слова. Про него бот пишет один
+    # раз на черновик — и если то сообщение потерялось в переписке, о
+    # нём больше ничего не напомнит: кнопка «Как это касается меня» под
+    # постом просто не появляется, а в разделе вместо генетики
+    # предлагаются соседние темы.
+    try:
+        import tree
+        for kind, meta in tree.KINDS.items():
+            if await tree.tree("live", kind):
+                continue
+            draft = await tree.tree("draft", kind)
+            if not (draft or {}).get("trees"):
+                continue
+            lines.append(f"🌳 {meta['title']}: разбор собран, "
+                         f"<b>людям не виден</b>")
+            buttons.append((f"✅ Показать людям: {meta['title']}",
+                            f"trpub_{kind}"))
+    except Exception as e:
+        logging.warning(f"Про черновики разборов не узнали: {e}")
+
     return lines, buttons
 
 

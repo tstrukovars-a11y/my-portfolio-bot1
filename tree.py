@@ -686,11 +686,20 @@ async def show_list(message: Message, kind: str = "g", draft: bool = False,
             # и ответить «не собран» — это тупик: человек пришёл с
             # вопросом, а получил отказ. Показываем, что есть: соседний
             # разбор лучше пустого экрана.
+            #
+            # Но говорим об этом прямо. Раньше соседние разборы молча
+            # выезжали под общим заголовком «Как это касается меня», и
+            # нажавший «Генетика» видел экономику — без объяснения это
+            # выглядит не подменой темы, а поломкой раздела.
             items = await all_trees(draft)
             if not items:
                 await message.answer("Разбор пока не собран.")
                 return
-            text, markup = ALL_TEXT, _all_kb(items, draft)
+            text = (f"🌳 <b>{KINDS[kind]['title']}</b>\n\n"
+                    "Разбор по этой теме ещё собирается — его вычитывают "
+                    "перед тем, как показать.\n\n"
+                    "Пока готовы разборы по другим темам:")
+            markup = _all_kb(items, draft)
         else:
             text = LIST_TEXT.format(title=KINDS[kind]["title"])
             markup = _list_kb(kind, data, draft)
