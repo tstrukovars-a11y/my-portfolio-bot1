@@ -103,7 +103,10 @@ def test_every_button_leads_somewhere_known():
              "planstock", "admin_panel",
              # Экраны конкурса и Пальмиры — их обработчики лежат в
              # konkurs.py и palmira.py, и оба роутера включены в main.
-             "konk_home", "pal_home"}
+             "konk_home", "pal_home",
+             # Экраны, живущие в самом owner.py: платежи, видимость
+             # разделов меню, расписание выпуска, разборы вопросами.
+             "bill_home", "own_menu_show", "own_plan", "own_trees"}
     marks = [b.callback_data for row in owner.menu_kb().inline_keyboard
              for b in row]
     assert set(marks) <= known, f"некуда вести: {set(marks) - known}"

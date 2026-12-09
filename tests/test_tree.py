@@ -296,9 +296,17 @@ def test_unknown_kind_falls_back_to_genetics():
     assert tree.keys("чушь") == tree.keys("g")
 
 
-def test_economy_is_not_built_from_articles():
+def test_news_kinds_are_not_built_from_articles():
+    """Генетика собирается из медицинских новостей, как экономика — из
+    деловых. Из статей владелицы собираются только книги: статей мало,
+    и разбор по ним не набирался месяцами."""
     assert tree.KINDS["e"]["articles"] is False
-    assert tree.KINDS["g"]["articles"] is True
+    assert tree.KINDS["g"]["articles"] is False
+    assert tree.KINDS["g"]["source"] == "gennews"
+    # Флаг articles означает «собирается из статей раздела генетики» и
+    # включает подсчёт охвата. После перехода на новости его нет ни у
+    # кого: у книг свой источник — конспекты.
+    assert tree.KINDS["b"]["source"] == "books"
 
 
 def test_economy_prompt_starts_from_the_reader():
@@ -374,17 +382,38 @@ class Note:
 
 
 def test_published_tree_needs_no_morning_work(settings, monkeypatch):
-    """Генетика живёт месяцами — пересобирать её к каждому утру незачем."""
+    """Разбор из конспектов живёт месяцами — пересобирать незачем."""
     monkeypatch.setattr(config, "ADMIN_ID", 1)
-    run(tree.save_tree(GOOD, "live", "g"))
+    run(tree.save_tree(GOOD, "live", "b"))
 
-    def refuse(kind="g"):
+    def refuse(kind="b"):
         raise AssertionError("собирали, хотя людям уже есть что показать")
 
     monkeypatch.setattr(tree, "build", refuse)
     bot = Bot()
-    assert run(tree.prepare(bot, "g")) == ""
+    assert run(tree.prepare(bot, "b")) == ""
     assert not bot.sent
+
+
+def test_news_tree_is_rebuilt_but_quietly(settings, monkeypatch):
+    """Новостной разбор устаревает за сутки, поэтому черновик
+    пересобирается каждое утро. Но если прежний уже опубликован, про
+    свежий черновик бот молчит: ежеутреннее «опубликуйте разбор»
+    выучивает не читать его сообщения."""
+    monkeypatch.setattr(config, "ADMIN_ID", 1)
+    run(tree.save_tree(GOOD, "live", "g"))
+
+    built = []
+
+    async def fake_build(kind="g"):
+        built.append(kind)
+        return GOOD, ""
+
+    monkeypatch.setattr(tree, "build", fake_build)
+    bot = Bot()
+    assert run(tree.prepare(bot, "g")) == ""
+    assert built == ["g"], "черновик по новостям должен пересобираться"
+    assert not bot.sent, "про свежий черновик при живом разборе молчим"
 
 
 def test_missing_tree_is_built_and_reported(settings, monkeypatch):
