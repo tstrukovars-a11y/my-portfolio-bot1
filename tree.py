@@ -71,6 +71,12 @@ KINDS = {
 # дальше разговор идёт по своему дереву.
 ALL = "all"
 
+# Куда вести, когда разбора этого вида ещё нет. У темы есть свой раздел
+# в боте, и он не пустой: у генетики там статьи из канала, новости по
+# четырём странам и заказ расшифровки. Это ближе к тому, зачем человек
+# нажал, чем чужой разбор про ставку ЦБ.
+HOME_OF = {"g": "intellect_genetics", "b": "intellect_books"}
+
 
 def keys(kind: str) -> tuple:
     meta = KINDS.get(kind) or KINDS["g"]
@@ -682,24 +688,32 @@ async def show_list(message: Message, kind: str = "g", draft: bool = False,
     else:
         data = await tree("draft" if draft else "live", kind)
         if not data or not (data.get("trees") or {}):
-            # Разбора этого вида ещё нет. Кнопка под постом уже нажата,
-            # и ответить «не собран» — это тупик: человек пришёл с
-            # вопросом, а получил отказ. Показываем, что есть: соседний
-            # разбор лучше пустого экрана.
+            # Разбора этого вида ещё нет. Соседние темы сюда не
+            # подставляем: человек нажал «Генетика», и пять кнопок про
+            # ставку ЦБ — это не «лучше пустого экрана», это другой
+            # раздел под чужой вывеской. Раздел должен быть про то, что
+            # на нём написано.
             #
-            # Но говорим об этом прямо. Раньше соседние разборы молча
-            # выезжали под общим заголовком «Как это касается меня», и
-            # нажавший «Генетика» видел экономику — без объяснения это
-            # выглядит не подменой темы, а поломкой раздела.
+            # Поэтому уводим туда, где у этой темы есть что показать:
+            # у генетики свои статьи, новости и разбор теста. Ссылка на
+            # остальные разборы остаётся — одной строкой, а не списком.
             items = await all_trees(draft)
-            if not items:
-                await message.answer("Разбор пока не собран.")
-                return
             text = (f"🌳 <b>{KINDS[kind]['title']}</b>\n\n"
-                    "Разбор по этой теме ещё собирается — его вычитывают "
-                    "перед тем, как показать.\n\n"
-                    "Пока готовы разборы по другим темам:")
-            markup = _all_kb(items, draft)
+                    "Разбор вопросами по этой теме ещё собирается — его "
+                    "вычитывают перед тем, как показать.")
+            rows = []
+            home = HOME_OF.get(kind)
+            if home:
+                rows.append([InlineKeyboardButton(
+                    text=KINDS[kind]["title"] + " в боте", callback_data=home)])
+                text += ("\n\nВсё остальное по теме на месте: статьи, "
+                         "новости и разбор по кнопке ниже.")
+            if items:
+                rows.append([InlineKeyboardButton(
+                    text="🌳 Разборы по другим темам",
+                    callback_data=("trd_" if draft else "tre_") + ALL + "_list")])
+            rows.append([InlineKeyboardButton(text="⇦", callback_data="go_home")])
+            markup = InlineKeyboardMarkup(inline_keyboard=rows)
         else:
             text = LIST_TEXT.format(title=KINDS[kind]["title"])
             markup = _list_kb(kind, data, draft)
