@@ -57,6 +57,7 @@ def menu_kb() -> InlineKeyboardMarkup:
         ("📋 Что выйдет сегодня", "own_today"),
         ("📣 Опубликовать сейчас", "own_pub"),
         ("🗓 Расписание выпуска", "own_plan"),
+        ("🌳 Разборы вопросами", "own_trees"),
         ("🎾 Теннис", "own_tennis"),
         ("🏛 Пальмира: кого объявили", "pal_home"),
         ("🏆 Конкурс", "konk_home"),
@@ -611,3 +612,120 @@ async def reset_time(call: CallbackQuery):
     await call.message.answer(
         f"↩️ {html.escape(digest.SLOT_TITLES.get(slot, slot))} — "
         "время из сетки.", reply_markup=await plan_kb())
+
+
+# ───────────────────── разборы вопросами ─────────────────────
+#
+# Экономика собирается из новостей дня и потому есть всегда. Генетика
+# собирается из статей раздела — и если их нет, разбора нет тоже, а
+# снаружи это выглядит как «генетика не про генетику».
+#
+# Причину знает сборка: она возвращает её словами. Раньше увидеть эти
+# слова можно было только командой, и раздел молчал месяцами.
+
+TREES_HEAD = ("🌳 <b>Разборы вопросами</b>\n\n"
+              "«Как это касается меня» под постом появляется только у "
+              "опубликованного разбора. Пока он черновик, кнопки нет.")
+
+
+async def trees_kb() -> InlineKeyboardMarkup:
+    import tree
+    rows = []
+    for kind, meta in tree.KINDS.items():
+        live = (await tree.tree("live", kind) or {}).get("trees") or {}
+        draft = (await tree.tree("draft", kind) or {}).get("trees") or {}
+        if live:
+            mark = f"✅ {len(live)} тем"
+        elif draft:
+            mark = f"📝 черновик, {len(draft)} тем"
+        else:
+            mark = "— пусто"
+        rows.append([InlineKeyboardButton(
+            text=f"{meta['title']} · {mark}",
+            callback_data=f"owntree_{kind}")])
+    rows.append([InlineKeyboardButton(text="⇦ Назад", callback_data="own_menu")])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+@router.callback_query(F.data == "own_trees")
+async def open_trees(call: CallbackQuery):
+    if not await _allowed(call):
+        return
+    await call.answer()
+    await call.message.answer(TREES_HEAD, reply_markup=await trees_kb())
+
+
+@router.callback_query(F.data.regexp(r"^owntree_[a-z]$"))
+async def one_tree(call: CallbackQuery):
+    if not await _allowed(call):
+        return
+    import tree
+    kind = call.data[len("owntree_"):]
+    if kind not in tree.KINDS:
+        await call.answer()
+        return
+    await call.answer()
+    meta = tree.KINDS[kind]
+    live = (await tree.tree("live", kind) or {}).get("trees") or {}
+    draft = (await tree.tree("draft", kind) or {}).get("trees") or {}
+
+    lines = [f"🌳 <b>{meta['title']}</b>", ""]
+    lines.append(f"Людям видно: <b>{len(live)}</b> тем"
+                 if live else "Людям <b>не видно ничего</b>")
+    if draft:
+        lines.append(f"Черновик: {len(draft)} тем")
+    lines.append("")
+    lines.append("Собирается из статей раздела." if meta.get("articles")
+                 else "Собирается из новостей дня.")
+
+    rows = _rows([("🔄 Собрать заново", f"owntbuild_{kind}")])
+    if draft:
+        rows += _rows([("👁 Посмотреть черновик", f"owntdraft_{kind}"),
+                       ("✅ Показать людям", f"trpub_{kind}")])
+    rows.append([InlineKeyboardButton(text="⇦ К разборам",
+                                      callback_data="own_trees")])
+    await call.message.answer("\n".join(lines),
+                              reply_markup=InlineKeyboardMarkup(inline_keyboard=rows))
+
+
+@router.callback_query(F.data.startswith("owntbuild_"))
+async def build_tree(call: CallbackQuery):
+    """Собрать черновик и сказать словами, если не вышло."""
+    if not await _allowed(call):
+        return
+    import tree
+    kind = call.data[len("owntbuild_"):]
+    if kind not in tree.KINDS:
+        await call.answer()
+        return
+    await call.answer("Собираю…")
+    await call.message.answer("🌳 Собираю, это занимает полминуты…")
+    try:
+        data, problem = await tree.build(kind)
+    except Exception as e:
+        logging.error(f"Разбор {kind} не собрался: {e}")
+        problem, data = f"{type(e).__name__}: {e}", {}
+    if problem:
+        await call.message.answer(
+            f"⚠️ <b>Не собралось</b>\n\n{html.escape(str(problem))}",
+            reply_markup=await trees_kb())
+        return
+    await tree.save_tree(data, "draft", kind)
+    trees = data.get("trees") or {}
+    nodes = sum(len(b.get("nodes") or {}) for b in trees.values())
+    await call.message.answer(
+        f"✅ Собрано: тем {len(trees)}, узлов {nodes}. Людям пока не видно.",
+        reply_markup=await trees_kb())
+
+
+@router.callback_query(F.data.startswith("owntdraft_"))
+async def show_draft(call: CallbackQuery):
+    if not await _allowed(call):
+        return
+    import tree
+    kind = call.data[len("owntdraft_"):]
+    if kind not in tree.KINDS:
+        await call.answer()
+        return
+    await call.answer()
+    await tree.show_list(call.message, kind, draft=True)
