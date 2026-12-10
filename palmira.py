@@ -26,6 +26,7 @@ from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import StatesGroup, State
 
 import config
+import screens
 import database
 
 router = Router()
@@ -501,7 +502,7 @@ async def _allowed(call: CallbackQuery) -> bool:
 
 
 async def _home(call: CallbackQuery):
-    await call.message.answer(await home_text(call.bot),
+    await screens.show(call, await home_text(call.bot),
                               reply_markup=await home_kb())
 
 
@@ -528,7 +529,7 @@ async def open_queue(call: CallbackQuery):
     await call.answer()
     rows = await queue()
     if not rows:
-        await call.message.answer(
+        await screens.show(call, 
             "🆕 <b>На подтверждении</b>\n\nПусто. Новые имена появятся "
             "здесь, когда организаторы их объявят.",
             reply_markup=await home_kb())
@@ -537,7 +538,7 @@ async def open_queue(call: CallbackQuery):
              for i, row in enumerate(rows)]
     kb = _rows(pairs)
     kb.append([InlineKeyboardButton(text="⇦ Назад", callback_data="pal_home")])
-    await call.message.answer(
+    await screens.show(call, 
         "🆕 <b>На подтверждении</b>\n\nНажмите на имя — покажу анонс "
         "целиком, каким он уйдёт в канал.",
         reply_markup=InlineKeyboardMarkup(inline_keyboard=kb))
@@ -567,13 +568,13 @@ async def open_card(call: CallbackQuery):
     await call.answer()
     row, _ = await _entry(int(call.data.rsplit("_", 1)[1]))
     if not row:
-        await call.message.answer("Имя уже обработано.",
+        await screens.show(call, "Имя уже обработано.",
                                   reply_markup=await home_kb())
         return
     i = int(call.data.rsplit("_", 1)[1])
     src = row.get("src") or "вручную"
     body = row.get("text") or draft(row["name"])
-    await call.message.answer(
+    await screens.show(call, 
         f"<i>Откуда: {html.escape(src)}</i>\n\n{body}",
         reply_markup=card_kb(i), disable_web_page_preview=True)
 
@@ -607,7 +608,7 @@ async def card_publish(call: CallbackQuery, bot: Bot):
     if result.startswith("анонс вышел"):
         await _accept(i, True)
         result += "\n" + await publish_list(bot)
-    await call.message.answer(f"🏛 {html.escape(result)}",
+    await screens.show(call, f"🏛 {html.escape(result)}",
                               reply_markup=await home_kb())
 
 
@@ -621,7 +622,7 @@ async def card_add(call: CallbackQuery, bot: Bot):
         await call.answer("Уже обработано")
         return
     await call.answer("В списке")
-    await call.message.answer(
+    await screens.show(call, 
         f"➕ {html.escape(name)} — в списке, анонса не было.\n"
         "Общий пост со списком обновится кнопкой «Выложить список».",
         reply_markup=await home_kb())
@@ -639,7 +640,7 @@ async def card_drop(call: CallbackQuery):
     rows.pop(i)
     await _save(QUEUE_KEY, rows)
     await call.answer("Убрано")
-    await call.message.answer(f"🗑 {html.escape(row['name'])} — убрано из "
+    await screens.show(call, f"🗑 {html.escape(row['name'])} — убрано из "
                               "очереди.", reply_markup=await home_kb())
 
 
@@ -659,7 +660,7 @@ async def card_rename(call: CallbackQuery, state: FSMContext):
     await call.answer()
     await state.set_state(Adding.fixing_name)
     await state.update_data(pal_index=i)
-    await call.message.answer(
+    await screens.show(call, 
         f"✏️ Сейчас: <b>{html.escape(row.get('name', ''))}</b>\n\n"
         "Пришлите имя как надо — одного человека, без лишних слов.")
 
@@ -710,7 +711,7 @@ async def card_edit(call: CallbackQuery, state: FSMContext):
     await call.answer()
     await state.set_state(Adding.waiting_text)
     await state.update_data(pal_index=i)
-    await call.message.answer(
+    await screens.show(call, 
         "✍️ Пришлите текст анонса целиком — он заменит мой.\n"
         "Разметка обычная: <code>&lt;b&gt;жирный&lt;/b&gt;</code>.")
 
@@ -744,7 +745,7 @@ async def ask_name(call: CallbackQuery, state: FSMContext):
         return
     await call.answer()
     await state.set_state(Adding.waiting_name)
-    await call.message.answer(ASK)
+    await screens.show(call, ASK)
 
 
 @router.message(Adding.waiting_name)
@@ -773,7 +774,7 @@ async def open_list(call: CallbackQuery):
     kb = _rows([(f"🗑 {row.get('name', '')[:36]}", f"pal_del_{i}")
                 for i, row in enumerate(rows)])
     kb.append([InlineKeyboardButton(text="⇦ Назад", callback_data="pal_home")])
-    await call.message.answer(
+    await screens.show(call, 
         await list_text() + "\n\n<i>Кнопка удаляет из списка.</i>",
         reply_markup=InlineKeyboardMarkup(inline_keyboard=kb))
 
@@ -790,7 +791,7 @@ async def list_remove(call: CallbackQuery):
     gone = rows.pop(i)
     await _save(ROSTER_KEY, rows)
     await call.answer("Удалено")
-    await call.message.answer(
+    await screens.show(call, 
         f"🗑 {html.escape(gone.get('name', ''))} — убрано из списка.\n"
         "Пост в канале обновится кнопкой «Выложить список».",
         reply_markup=await home_kb())
@@ -865,12 +866,12 @@ async def today_preview(call: CallbackQuery):
     await call.answer()
     day = await today_programme()
     if not day:
-        await call.message.answer(
+        await screens.show(call, 
             "Сегодня в программе турнира дня нет — он идёт "
             f"{html.escape(WHEN)}.")
         return
     text = today_text(*day)
-    await call.message.answer(
+    await screens.show(call, 
         text, disable_web_page_preview=True,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
             InlineKeyboardButton(text="📣 В канал", callback_data="paltd_go"),
@@ -900,9 +901,9 @@ async def today_publish(call: CallbackQuery, bot: Bot):
                                disable_web_page_preview=True)
     except Exception as e:
         logging.error(f"Пальмира: расписание дня не вышло: {e}")
-        await call.message.answer(f"Не вышло: {html.escape(str(e)[:160])}")
+        await screens.show(call, f"Не вышло: {html.escape(str(e)[:160])}")
         return
-    await call.message.answer("✅ Расписание в канале.",
+    await screens.show(call, "✅ Расписание в канале.",
                               reply_markup=await home_kb())
 
 
@@ -912,7 +913,7 @@ async def highlight_ask(call: CallbackQuery, state: FSMContext):
         return
     await call.answer()
     await state.set_state(Adding.waiting_highlight)
-    await call.message.answer(
+    await screens.show(call, 
         "📹 <b>Момент с корта</b>\n\n"
         "Пришлите видео или фотографию — подпись прямо к ней, одной "
         "строкой. Название турнира добавлю сама, писать его не нужно.\n\n"
@@ -993,12 +994,12 @@ async def highlight_publish(call: CallbackQuery, bot: Bot):
                          message_thread_id=thread)
     except Exception as e:
         logging.error(f"Пальмира: хайлайт не вышел — {e}")
-        await call.message.answer(f"🏛 Не вышло: {html.escape(str(e))}",
+        await screens.show(call, f"🏛 Не вышло: {html.escape(str(e))}",
                                   reply_markup=await home_kb())
         return
 
     await database.set_setting("palmira_hl", "")
-    await call.message.answer("🏛 Момент в канале.",
+    await screens.show(call, "🏛 Момент в канале.",
                               reply_markup=await home_kb())
 
 
@@ -1008,5 +1009,5 @@ async def post_list(call: CallbackQuery, bot: Bot):
         return
     await call.answer("Публикую…")
     result = await publish_list(bot)
-    await call.message.answer(f"🏛 {html.escape(result)}",
+    await screens.show(call, f"🏛 {html.escape(result)}",
                               reply_markup=await home_kb())

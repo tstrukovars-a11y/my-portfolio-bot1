@@ -24,6 +24,7 @@ from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import StatesGroup, State
 
 import config
+import screens
 
 router = Router()
 
@@ -143,7 +144,7 @@ async def open_menu(call: CallbackQuery):
     if not await _allowed(call):
         return
     await call.answer()
-    await call.message.answer(HOME, reply_markup=menu_kb())
+    await screens.show(call, HOME, reply_markup=menu_kb())
 
 
 TODAY_HEAD = ("📋 <b>Что выйдет сегодня</b>\n\n"
@@ -230,11 +231,11 @@ async def open_today(call: CallbackQuery):
         lines, buttons = await _today_lines()
     except Exception as e:
         logging.error(f"Управление: что выйдет сегодня — {e}")
-        await call.message.answer(f"Не собралось: {html.escape(str(e))}")
+        await screens.show(call, f"Не собралось: {html.escape(str(e))}")
         return
     rows = _rows(buttons)
     rows.append([InlineKeyboardButton(text="⇦ Назад", callback_data="own_menu")])
-    await call.message.answer(
+    await screens.show(call, 
         TODAY_HEAD + "\n\n" + "\n".join(lines),
         reply_markup=InlineKeyboardMarkup(inline_keyboard=rows))
 
@@ -244,7 +245,7 @@ async def open_pub(call: CallbackQuery):
     if not await _allowed(call):
         return
     await call.answer()
-    await call.message.answer(PUB_HEAD, reply_markup=pub_kb())
+    await screens.show(call, PUB_HEAD, reply_markup=pub_kb())
 
 
 PAUSE_HEAD = ("⏸ <b>Убрать разделы из сетки</b>\n\n"
@@ -260,7 +261,7 @@ async def open_pause(call: CallbackQuery):
     if not await _allowed(call):
         return
     await call.answer()
-    await call.message.answer(PAUSE_HEAD, reply_markup=await pause_kb())
+    await screens.show(call, PAUSE_HEAD, reply_markup=await pause_kb())
 
 
 @router.callback_query(F.data.startswith("ownoff_"))
@@ -283,7 +284,7 @@ async def flip_pause(call: CallbackQuery):
         await call.message.edit_reply_markup(reply_markup=await pause_kb())
     except Exception as e:
         logging.warning(f"Экран паузы не перерисовался: {e}")
-        await call.message.answer(PAUSE_HEAD, reply_markup=await pause_kb())
+        await screens.show(call, PAUSE_HEAD, reply_markup=await pause_kb())
     logging.info(f"Раздел {title}: {'пауза' if off else 'в сетке'}")
 
 
@@ -304,7 +305,7 @@ async def run_slot(call: CallbackQuery, bot: Bot):
         logging.error(f"Управление: слот {slot} не вышел: {e}")
         result = f"ошибка: {e}"
     title = digest.SLOT_TITLES.get(slot, slot)
-    await call.message.answer(
+    await screens.show(call, 
         f"{title}\n\n{html.escape(str(result))}", reply_markup=pub_kb())
 
 
@@ -313,7 +314,7 @@ async def open_tennis(call: CallbackQuery):
     if not await _allowed(call):
         return
     await call.answer()
-    await call.message.answer(TENNIS_HEAD, reply_markup=tennis_kb())
+    await screens.show(call, TENNIS_HEAD, reply_markup=tennis_kb())
 
 
 @router.callback_query(F.data.startswith("ownt_"))
@@ -345,7 +346,7 @@ async def run_tennis(call: CallbackQuery, bot: Bot):
     except Exception as e:
         logging.error(f"Управление: теннис {what} — {e}")
         result = f"ошибка: {e}"
-    await call.message.answer(f"🎾 {html.escape(str(result))}",
+    await screens.show(call, f"🎾 {html.escape(str(result))}",
                               reply_markup=tennis_kb())
 
 
@@ -373,7 +374,7 @@ async def open_settings(call: CallbackQuery):
     lines.append("<code>/art_site</code> · <code>/travel_channel</code> · "
                  "<code>/watch</code> · <code>/digest shop</code>")
     rows = [[InlineKeyboardButton(text="⇦ Назад", callback_data="own_menu")]]
-    await call.message.answer("\n".join(lines),
+    await screens.show(call, "\n".join(lines),
                               reply_markup=InlineKeyboardMarkup(inline_keyboard=rows))
 
 
@@ -424,7 +425,7 @@ async def open_show(call: CallbackQuery):
     if not await _allowed(call):
         return
     await call.answer()
-    await call.message.answer(SHOW_HEAD, reply_markup=show_kb())
+    await screens.show(call, SHOW_HEAD, reply_markup=show_kb())
 
 
 @router.callback_query(F.data.startswith("ownshow_"))
@@ -512,7 +513,7 @@ async def open_plan(call: CallbackQuery):
     if not await _allowed(call):
         return
     await call.answer()
-    await call.message.answer(PLAN_HEAD, reply_markup=await plan_kb())
+    await screens.show(call, PLAN_HEAD, reply_markup=await plan_kb())
 
 
 @router.callback_query(F.data.startswith("ownplan_"))
@@ -543,7 +544,7 @@ async def one_slot(call: CallbackQuery):
         rows += _rows([("↩️ Вернуть время из сетки", f"ownreset_{slot}")])
     rows.append([InlineKeyboardButton(text="⇦ К расписанию",
                                       callback_data="own_plan")])
-    await call.message.answer("\n".join(lines),
+    await screens.show(call, "\n".join(lines),
                               reply_markup=InlineKeyboardMarkup(inline_keyboard=rows))
 
 
@@ -556,7 +557,7 @@ async def toggle_pause(call: CallbackQuery):
     now_off = await digest.toggle_pause(slot)
     await call.answer("На паузе" if now_off else "В расписании")
     title = digest.SLOT_TITLES.get(slot, slot)
-    await call.message.answer(
+    await screens.show(call, 
         f"{html.escape(title)} — "
         + ("на паузе. Кнопкой «Опубликовать сейчас» выйдет всё равно."
            if now_off else "снова выходит по расписанию."),
@@ -571,7 +572,7 @@ async def ask_time(call: CallbackQuery, state: FSMContext):
     slot = call.data[len("owntime_"):]
     await state.set_state(Planning.waiting_time)
     await state.update_data(plan_slot=slot)
-    await call.message.answer(
+    await screens.show(call, 
         "🕘 Во сколько выпускать? Часы и минуты: <code>09:15</code>.\n\n"
         "Время местное — то же, по которому живёт весь выпуск.")
 
@@ -609,7 +610,7 @@ async def reset_time(call: CallbackQuery):
     digest.TIMES.pop(slot, None)
     await _save_times()
     await call.answer("Как в сетке")
-    await call.message.answer(
+    await screens.show(call, 
         f"↩️ {html.escape(digest.SLOT_TITLES.get(slot, slot))} — "
         "время из сетки.", reply_markup=await plan_kb())
 
@@ -652,7 +653,7 @@ async def open_trees(call: CallbackQuery):
     if not await _allowed(call):
         return
     await call.answer()
-    await call.message.answer(TREES_HEAD, reply_markup=await trees_kb())
+    await screens.show(call, TREES_HEAD, reply_markup=await trees_kb())
 
 
 @router.callback_query(F.data.regexp(r"^owntree_[a-z]$"))
@@ -684,7 +685,7 @@ async def one_tree(call: CallbackQuery):
                        ("✅ Показать людям", f"trpub_{kind}")])
     rows.append([InlineKeyboardButton(text="⇦ К разборам",
                                       callback_data="own_trees")])
-    await call.message.answer("\n".join(lines),
+    await screens.show(call, "\n".join(lines),
                               reply_markup=InlineKeyboardMarkup(inline_keyboard=rows))
 
 
@@ -699,21 +700,21 @@ async def build_tree(call: CallbackQuery):
         await call.answer()
         return
     await call.answer("Собираю…")
-    await call.message.answer("🌳 Собираю, это занимает полминуты…")
+    await screens.show(call, "🌳 Собираю, это занимает полминуты…")
     try:
         data, problem = await tree.build(kind)
     except Exception as e:
         logging.error(f"Разбор {kind} не собрался: {e}")
         problem, data = f"{type(e).__name__}: {e}", {}
     if problem:
-        await call.message.answer(
+        await screens.show(call, 
             f"⚠️ <b>Не собралось</b>\n\n{html.escape(str(problem))}",
             reply_markup=await trees_kb())
         return
     await tree.save_tree(data, "draft", kind)
     trees = data.get("trees") or {}
     nodes = sum(len(b.get("nodes") or {}) for b in trees.values())
-    await call.message.answer(
+    await screens.show(call, 
         f"✅ Собрано: тем {len(trees)}, узлов {nodes}. Людям пока не видно.",
         reply_markup=await trees_kb())
 

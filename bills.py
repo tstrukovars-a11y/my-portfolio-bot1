@@ -25,6 +25,7 @@ from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import StatesGroup, State
 
 import config
+import screens
 import database
 
 router = Router()
@@ -218,7 +219,7 @@ async def open_home(call: CallbackQuery):
         return
     await call.answer()
     await _seed_once()
-    await call.message.answer(await schedule_text(),
+    await screens.show(call, await schedule_text(),
                               reply_markup=await home_kb())
 
 
@@ -229,7 +230,7 @@ async def one_bill(call: CallbackQuery):
     await call.answer()
     bill = await database.bill_one(int(call.data.rsplit("_", 1)[1]))
     if not bill:
-        await call.message.answer("Платежа нет.", reply_markup=await home_kb())
+        await screens.show(call, "Платежа нет.", reply_markup=await home_kb())
         return
     when = (f"{bill['day']} {MONTHS[int(bill['month']) - 1]}"
             if bill.get("period") == "year" and bill.get("month")
@@ -249,7 +250,7 @@ async def one_bill(call: CallbackQuery):
     ])
     kb.append([InlineKeyboardButton(text="⇦ К графику",
                                     callback_data="bill_home")])
-    await call.message.answer("\n".join(lines),
+    await screens.show(call, "\n".join(lines),
                               reply_markup=InlineKeyboardMarkup(inline_keyboard=kb))
 
 
@@ -261,7 +262,7 @@ async def start_new(call: CallbackQuery, state: FSMContext):
         return
     await call.answer()
     await state.set_state(NewBill.title)
-    await call.message.answer(ASK_TITLE)
+    await screens.show(call, ASK_TITLE)
 
 
 @router.message(NewBill.title)
@@ -364,10 +365,10 @@ async def set_period(call: CallbackQuery):
     _, _, period, bill_id = call.data.split("_", 3)
     await database.bill_update(int(bill_id), period=period)
     if period == "year":
-        await call.message.answer("📆 В каком месяце списывается?",
+        await screens.show(call, "📆 В каком месяце списывается?",
                                   reply_markup=_month_kb(int(bill_id)))
     else:
-        await call.message.answer("📅 Какого числа?",
+        await screens.show(call, "📅 Какого числа?",
                                   reply_markup=_day_kb(int(bill_id)))
 
 
@@ -378,7 +379,7 @@ async def set_month(call: CallbackQuery):
     await call.answer()
     _, _, month, bill_id = call.data.split("_", 3)
     await database.bill_update(int(bill_id), month=int(month))
-    await call.message.answer("📅 Какого числа?",
+    await screens.show(call, "📅 Какого числа?",
                               reply_markup=_day_kb(int(bill_id)))
 
 
@@ -389,7 +390,7 @@ async def set_day(call: CallbackQuery):
     await call.answer("Записала")
     _, _, day, bill_id = call.data.split("_", 3)
     await database.bill_update(int(bill_id), day=int(day))
-    await call.message.answer(await schedule_text(),
+    await screens.show(call, await schedule_text(),
                               reply_markup=await home_kb())
 
 
@@ -399,7 +400,7 @@ async def change_day(call: CallbackQuery):
         return
     await call.answer()
     bill_id = int(call.data.rsplit("_", 1)[1])
-    await call.message.answer("📅 Какого числа?", reply_markup=_day_kb(bill_id))
+    await screens.show(call, "📅 Какого числа?", reply_markup=_day_kb(bill_id))
 
 
 @router.callback_query(F.data.startswith("bill_amt_"))
@@ -409,7 +410,7 @@ async def change_amount(call: CallbackQuery, state: FSMContext):
     await call.answer()
     await state.set_state(NewBill.amount)
     await state.update_data(bill_edit=int(call.data.rsplit("_", 1)[1]))
-    await call.message.answer(ASK_AMOUNT)
+    await screens.show(call, ASK_AMOUNT)
 
 
 @router.callback_query(F.data.startswith("bill_mute_"))
@@ -420,7 +421,7 @@ async def mute(call: CallbackQuery):
     bill = await database.bill_one(bill_id) or {}
     await database.bill_update(bill_id, active=not bill.get("active"))
     await call.answer("Готово")
-    await call.message.answer(
+    await screens.show(call, 
         f"{html.escape(bill.get('title', ''))} — "
         + ("напоминания включены." if not bill.get("active")
            else "напоминания отключены. Платёж остаётся в графике."),
@@ -434,7 +435,7 @@ async def delete_ask(call: CallbackQuery):
     await call.answer()
     bill_id = int(call.data.rsplit("_", 1)[1])
     bill = await database.bill_one(bill_id) or {}
-    await call.message.answer(
+    await screens.show(call, 
         f"🗑 Удалить «{html.escape(bill.get('title', ''))}» из графика?",
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
             [InlineKeyboardButton(text="🗑 Да, удалить",
@@ -449,7 +450,7 @@ async def delete_do(call: CallbackQuery):
         return
     await database.bill_delete(int(call.data.rsplit("_", 1)[1]))
     await call.answer("Удалено")
-    await call.message.answer(await schedule_text(),
+    await screens.show(call, await schedule_text(),
                               reply_markup=await home_kb())
 
 

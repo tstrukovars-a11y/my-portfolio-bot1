@@ -33,6 +33,7 @@ from aiogram.filters import (ChatMemberUpdatedFilter, JOIN_TRANSITION,
                              LEAVE_TRANSITION)
 
 import config
+import screens
 import database
 
 router = Router()
@@ -178,7 +179,7 @@ async def join_button(call: CallbackQuery, bot: Bot):
     await call.answer()
 
     async def answer(text, kb=None):
-        await call.message.answer(text, reply_markup=kb,
+        await screens.show(call, text, reply_markup=kb,
                                   disable_web_page_preview=True)
 
     await _enter(bot, call.from_user, answer)
@@ -194,14 +195,14 @@ async def my_place(call: CallbackQuery):
             mine, place = row, i
             break
     if not mine:
-        await call.message.answer("Вас ещё нет в конкурсе: /конкурс")
+        await screens.show(call, "Вас ещё нет в конкурсе: /конкурс")
         return
     score = int(mine["score"])
     ahead = ""
     if place > 1:
         need = int(table[place - 2]["score"]) - score + 1
         ahead = f"\nДо места выше: <b>{need}</b>"
-    await call.message.answer(
+    await screens.show(call, 
         f"📊 <b>Ваше место: {place}</b>\nПриведено: <b>{score}</b>{ahead}\n\n"
         + await board_text())
 
@@ -405,7 +406,7 @@ async def cabinet(call: CallbackQuery):
     if not await _allowed(call):
         return
     await call.answer()
-    await call.message.answer(await home_text(), reply_markup=await home_kb())
+    await screens.show(call, await home_text(), reply_markup=await home_kb())
 
 
 @router.callback_query(F.data == "konk_toggle")
@@ -415,7 +416,7 @@ async def toggle(call: CallbackQuery):
     now = not await running()
     await database.set_setting(ON_KEY, "1" if now else "0")
     await call.answer("Запущен" if now else "Остановлен")
-    await call.message.answer(
+    await screens.show(call, 
         "▶️ Конкурс идёт. Объявление в канал — кнопкой ниже."
         if now else
         "⏸ Конкурс остановлен. Счёт сохранён, новые ссылки не выдаются.",
@@ -430,7 +431,7 @@ async def full_table(call: CallbackQuery):
     await call.answer()
     rows = await database.konkurs_table()
     if not rows:
-        await call.message.answer("Пока никого.", reply_markup=await home_kb())
+        await screens.show(call, "Пока никого.", reply_markup=await home_kb())
         return
     lines = ["📊 <b>Все участники</b>", ""]
     buttons = []
@@ -444,7 +445,7 @@ async def full_table(call: CallbackQuery):
                         f"{int(row['score'])}", f"konk_one_{row['user_id']}"))
     kb = _rows(buttons[:20])
     kb.append([InlineKeyboardButton(text="⇦ Назад", callback_data="konk_home")])
-    await call.message.answer("\n".join(lines),
+    await screens.show(call, "\n".join(lines),
                               reply_markup=InlineKeyboardMarkup(inline_keyboard=kb))
 
 
@@ -456,7 +457,7 @@ async def one_member(call: CallbackQuery):
     uid = int(call.data.rsplit("_", 1)[1])
     row = await database.konkurs_member(uid)
     if not row:
-        await call.message.answer("Участника нет.", reply_markup=await home_kb())
+        await screens.show(call, "Участника нет.", reply_markup=await home_kb())
         return
     lines = [f"{row.get('icon') or '•'} <b>{html.escape(row.get('name') or '')}</b>"]
     if row.get("phone"):
@@ -474,7 +475,7 @@ async def one_member(call: CallbackQuery):
     ])
     kb.append([InlineKeyboardButton(text="⇦ К таблице",
                                     callback_data="konk_table")])
-    await call.message.answer("\n".join(lines),
+    await screens.show(call, "\n".join(lines),
                               reply_markup=InlineKeyboardMarkup(inline_keyboard=kb))
 
 
@@ -486,7 +487,7 @@ async def mark_winner(call: CallbackQuery):
     row = await database.konkurs_member(uid) or {}
     await database.konkurs_flag(uid, "winner", not row.get("winner"))
     await call.answer("Отмечено")
-    await call.message.answer(
+    await screens.show(call, 
         f"🏅 {html.escape(row.get('name') or '')} — "
         + ("больше не победитель." if row.get("winner") else "победитель."),
         reply_markup=await home_kb())
@@ -500,7 +501,7 @@ async def block_member(call: CallbackQuery):
     row = await database.konkurs_member(uid) or {}
     await database.konkurs_flag(uid, "blocked", not row.get("blocked"))
     await call.answer("Готово")
-    await call.message.answer(
+    await screens.show(call, 
         f"{html.escape(row.get('name') or '')} — "
         + ("снова в конкурсе." if row.get("blocked") else "снят с конкурса."),
         reply_markup=await home_kb())
@@ -517,7 +518,7 @@ async def ask_phone(call: CallbackQuery, bot: Bot):
         await call.answer("Спросила")
     except Exception as e:
         await call.answer()
-        await call.message.answer(f"Не ушло: {html.escape(str(e))}")
+        await screens.show(call, f"Не ушло: {html.escape(str(e))}")
 
 
 @router.callback_query(F.data == "konk_call")
@@ -525,7 +526,7 @@ async def send_call(call: CallbackQuery, bot: Bot):
     if not await _allowed(call):
         return
     await call.answer("Публикую…")
-    await call.message.answer(f"🏆 {html.escape(await publish_call(bot))}",
+    await screens.show(call, f"🏆 {html.escape(await publish_call(bot))}",
                               reply_markup=await home_kb())
 
 
@@ -534,7 +535,7 @@ async def send_board(call: CallbackQuery, bot: Bot):
     if not await _allowed(call):
         return
     await call.answer("Обновляю…")
-    await call.message.answer(f"🏆 {html.escape(await publish_board(bot))}",
+    await screens.show(call, f"🏆 {html.escape(await publish_board(bot))}",
                               reply_markup=await home_kb())
 
 
@@ -545,7 +546,7 @@ async def edit_text(call: CallbackQuery, state: FSMContext):
     await call.answer()
     await state.set_state(Prize.waiting_text)
     current = await database.get_setting(TEXT_KEY) or DEFAULT_TEXT
-    await call.message.answer(
+    await screens.show(call, 
         "✍️ Пришлите текст объявления — он заменит нынешний.\n\n"
         "Сейчас такой:\n\n" + current)
 
@@ -565,7 +566,7 @@ async def wipe_ask(call: CallbackQuery):
     if not await _allowed(call):
         return
     await call.answer()
-    await call.message.answer(
+    await screens.show(call, 
         "🧹 Стереть номера приглашённых?\n\n"
         "Счёт обнулится у всех: он и считается по этим записям. "
         "Делать это стоит после призов — тогда хранить чужие номера "
@@ -582,5 +583,5 @@ async def wipe_do(call: CallbackQuery):
         return
     await call.answer("Чищу…")
     gone = await database.konkurs_forget_guests()
-    await call.message.answer(f"🧹 Стёрто записей: <b>{gone}</b>.",
+    await screens.show(call, f"🧹 Стёрто записей: <b>{gone}</b>.",
                               reply_markup=await home_kb())
