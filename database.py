@@ -7167,3 +7167,88 @@ async def bill_delete(bill_id: int) -> bool:
         done = await conn.execute(
             f"DELETE FROM {SCHEMA}.bills WHERE id = $1", bill_id)
     return done.endswith("1")
+
+
+# =====================================================================
+# ПОСТЫ С ДАТОЙ: НАПИСАНО СЕГОДНЯ, ВЫЙДЕТ В НАЗНАЧЕННЫЙ ЧАС
+# =====================================================================
+#
+# Всё остальное в боте публикуется либо по дневной сетке из очереди,
+# либо кнопкой в ту самую минуту. Из-за этого пропала Пальмира: анонсы
+# были написаны и ждали подтверждения ровно те три дня, когда владелица
+# стояла на турнире с камерой и в кабинет не заходила.
+#
+# Здесь наоборот: текст пишется заранее, а выходит сам.
+
+async def ensure_timed_table():
+    pool = await get_pool()
+    async with pool.acquire() as conn:
+        await conn.execute(f"""
+        CREATE TABLE IF NOT EXISTS {SCHEMA}.timed_posts (
+            id SERIAL PRIMARY KEY,
+            text TEXT NOT NULL,
+            photo TEXT,
+            due_at TIMESTAMP NOT NULL,
+            published_at TIMESTAMP,
+            message_id BIGINT,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )""")
+
+
+async def timed_add(text: str, due_at, photo: str = None) -> int:
+    await ensure_timed_table()
+    pool = await get_pool()
+    async with pool.acquire() as conn:
+        return await conn.fetchval(
+            f"INSERT INTO {SCHEMA}.timed_posts (text, photo, due_at) "
+            "VALUES ($1, $2, $3) RETURNING id", text, photo, due_at)
+
+
+async def timed_waiting(limit: int = 40) -> list:
+    """Ещё не вышедшие, в порядке очереди"""
+    await ensure_timed_table()
+    pool = await get_pool()
+    async with pool.acquire() as conn:
+        rows = await conn.fetch(
+            f"SELECT * FROM {SCHEMA}.timed_posts WHERE published_at IS NULL "
+            "ORDER BY due_at LIMIT $1", limit)
+    return [dict(r) for r in rows]
+
+
+async def timed_due(now) -> list:
+    """Чей час настал. Пропущенные тоже: сервис мог спать."""
+    await ensure_timed_table()
+    pool = await get_pool()
+    async with pool.acquire() as conn:
+        rows = await conn.fetch(
+            f"SELECT * FROM {SCHEMA}.timed_posts WHERE published_at IS NULL "
+            "AND due_at <= $1 ORDER BY due_at", now)
+    return [dict(r) for r in rows]
+
+
+async def timed_one(post_id: int):
+    await ensure_timed_table()
+    pool = await get_pool()
+    async with pool.acquire() as conn:
+        row = await conn.fetchrow(
+            f"SELECT * FROM {SCHEMA}.timed_posts WHERE id = $1", post_id)
+    return dict(row) if row else None
+
+
+async def timed_mark(post_id: int, message_id: int = None) -> bool:
+    await ensure_timed_table()
+    pool = await get_pool()
+    async with pool.acquire() as conn:
+        done = await conn.execute(
+            f"UPDATE {SCHEMA}.timed_posts SET published_at = CURRENT_TIMESTAMP, "
+            "message_id = $2 WHERE id = $1", post_id, message_id)
+    return done.endswith("1")
+
+
+async def timed_delete(post_id: int) -> bool:
+    await ensure_timed_table()
+    pool = await get_pool()
+    async with pool.acquire() as conn:
+        done = await conn.execute(
+            f"DELETE FROM {SCHEMA}.timed_posts WHERE id = $1", post_id)
+    return done.endswith("1")
