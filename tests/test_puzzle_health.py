@@ -58,7 +58,9 @@ def test_only_a_few_broken_ones_are_listed():
 def test_the_reason_reaches_the_report():
     """Раньше отказ был только в логах Render."""
     import digest
-    body = inspect.getsource(digest.publish_slot)
+    # Сам выпуск живёт в _publish_slot: publish_slot —
+    # обёртка, которая запоминает причину молчания.
+    body = inspect.getsource(digest._publish_slot)
     assert 'f"задача дня: {result}"' in body
 
 

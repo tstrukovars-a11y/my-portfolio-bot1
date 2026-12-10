@@ -1937,8 +1937,37 @@ DINNER_LEAD = "🍳 Что приготовить на ужин"
 SPORT_LEAD = "🏅 Спортивный факт дня"
 
 
+# Почему раздел сегодня не вышел. Планировщик возвращает причину
+# строкой, но она оседала в логе Render, куда владелица не смотрит: со
+# стороны это выглядело как «теннис просто пропал». Теперь причина
+# живёт сутки в настройке и видна в кабинете.
+WHY_KEY = "digest_why_"
+
+
+async def slot_outcome(slot: str):
+    """(день, причина) последнего разбора полётов по разделу"""
+    raw = await database.get_setting(WHY_KEY + slot) or ""
+    day, _, why = raw.partition("|")
+    return (day, why) if why else ("", "")
+
+
 async def publish_slot(bot: Bot, force: str = None) -> str:
-    """Публикует то, что положено по времени. Строка — для лога.
+    """Публикует то, что положено по времени. Строка — для лога."""
+    box = {}
+    result = await _publish_slot(bot, force, box)
+    slot = box.get("slot")
+    if slot and result != "не время":
+        try:
+            day = (await _local_now()).strftime("%Y-%m-%d")
+            await database.set_setting(WHY_KEY + slot, f"{day}|{result}")
+        except Exception as e:
+            logging.warning(f"Причина по разделу {slot} не записалась: {e}")
+    return result
+
+
+async def _publish_slot(bot: Bot, force: str = None, box: dict = None) -> str:
+    """Та же работа. Отдельной функцией — чтобы обёртка выше знала, о
+    каком разделе речь: причина нужна вместе с его именем.
 
     force выпускает названный слот немедленно: сетка ждёт своего часа,
     а пропущенное утро иначе не вернуть до следующего дня.
@@ -1950,6 +1979,8 @@ async def publish_slot(bot: Bot, force: str = None) -> str:
     if not due:
         return "не время"
     slot, greeting = due
+    if box is not None:
+        box["slot"] = slot
 
     chat, thread = await _target()
     if not chat:

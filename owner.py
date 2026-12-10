@@ -162,10 +162,23 @@ async def _today_lines():
     import database
     import digest
 
+    today = (await digest._local_now()).strftime("%Y-%m-%d")
     lines, buttons, taken = [], [], set()
     for at, slot, _ in digest.schedule_now():
         title = digest.SLOT_TITLES.get(slot, slot)
         section = digest.SLOT_SECTION.get(slot)
+
+        # Что уже вышло, а что промолчало и почему. Галочка отвечает на
+        # «вышло ли», причина — на «почему нет», и второй вопрос
+        # задаётся чаще: раздел пропадает молча, и со стороны это
+        # неотличимо от поломки.
+        done = await database.get_setting(f"digest_slot_{slot}") == today
+        why_day, why = await digest.slot_outcome(slot)
+        mark = "✅" if done else ("⚠️" if why_day == today else "⬜️")
+        if not done and why_day == today:
+            lines.append(f"{mark} {at} — {title}: "
+                         f"<i>{html.escape(why[:90])}</i>")
+            continue
 
         if slot == "art":
             work = await database.art_next_unannounced()

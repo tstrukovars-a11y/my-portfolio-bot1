@@ -62,7 +62,9 @@ def test_only_a_closed_door_raises_the_flag():
 def test_the_check_runs_before_publishing():
     """Сказать о закрытой двери важнее, чем выпустить ещё один урезанный
     пост."""
-    body = inspect.getsource(digest.publish_slot)
+    # Сам выпуск живёт в _publish_slot: publish_slot —
+    # обёртка, которая запоминает причину молчания.
+    body = inspect.getsource(digest._publish_slot)
     assert "alert_if_blocked" in body
 
 
