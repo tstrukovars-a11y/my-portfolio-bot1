@@ -471,16 +471,17 @@ def test_genetics_and_news_offer_the_very_same_button(settings, monkeypatch):
     assert eco[0].callback_data == "learn_open"
 
 
-def test_a_single_kind_list_still_leads_to_the_others(settings):
-    """Разборы соседних разделов не спрятаны: из списка одного вида
-    есть выход в общий. Иначе вернулась бы та самая беда, ради которой
-    кнопки когда-то и свели в одну."""
+def test_a_kind_list_does_not_leak_into_other_sections(settings):
+    """Из списка тем по генетике не должно быть одного нажатия до
+    экономики. Общий список остаётся доступен своей кнопкой в меню —
+    но не изнутри раздела, открытого ради генов."""
     import tree
     data = {"trees": {"t1": {"title": "Носительство"}}}
     marks = [b.callback_data
              for row in tree._list_kb("g", data, False).inline_keyboard
              for b in row]
-    assert "learn_open" in marks
+    assert "learn_open" not in marks
+    assert marks == ["tre_g_t1_start", "go_home"]
 
 
 def test_no_published_tree_means_no_explainer_button(settings, monkeypatch):

@@ -679,6 +679,24 @@ async def one_tree(call: CallbackQuery):
     lines.append("Собирается из статей раздела." if meta.get("articles")
                  else "Собирается из новостей дня.")
 
+    # Из чего собрана тема. Без этого на «тема непонятно откуда»
+    # ответить нечем: заголовки дня к вечеру уже другие, и проверить
+    # разбор задним числом не по чему.
+    recent = draft or live
+    whole = (await tree.tree("draft", kind) if draft
+             else await tree.tree("live", kind)) or {}
+    if recent:
+        lines.append("")
+        lines.append("Темы: " + ", ".join(
+            html.escape(str(b.get("title") or key))
+            for key, b in list(recent.items())[:6]))
+    if whole.get("built_at"):
+        lines.append(f"Собрано: {html.escape(whole['built_at'])}")
+    if whole.get("from"):
+        lines.append("")
+        lines.append("<i>Из этих заголовков:</i>\n<blockquote expandable>"
+                     + html.escape(whole["from"]) + "</blockquote>")
+
     rows = _rows([("🔄 Собрать заново", f"owntbuild_{kind}")])
     if draft:
         rows += _rows([("👁 Посмотреть черновик", f"owntdraft_{kind}"),

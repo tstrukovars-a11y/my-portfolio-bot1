@@ -562,12 +562,17 @@ def test_old_buttons_in_published_posts_keep_working():
     assert "learn_open" in src and "tree_open" in src and "eco_open" in src
 
 
-def test_end_of_a_branch_returns_to_the_common_list(settings):
-    """Дочитавшему про ставку незачем объяснять, что генетика живёт за
-    другой кнопкой."""
-    kb = tree._node_kb("e", "t1", node("Конец."), False)
+def test_end_of_a_branch_stays_inside_its_own_section(settings):
+    """Дочитавший разбор про гены не должен упереться в ставку ЦБ.
+
+    Раньше конец ветки вёл в общий список — «дочитавшему про ставку
+    незачем объяснять, что генетика живёт за другой кнопкой». Довод
+    перевесило обратное: раздел обязан быть про то, что на нём
+    написано, иначе генетика выглядит сломанной."""
+    kb = tree._node_kb("g", "t1", node("Конец."), False)
     marks = [b.callback_data for row in kb.inline_keyboard for b in row]
-    assert f"tre_{tree.ALL}_list" in marks
+    assert "tre_g_list" in marks
+    assert f"tre_{tree.ALL}_list" not in marks
 
 
 def test_the_common_view_has_no_tree_of_its_own(settings):

@@ -22,6 +22,7 @@
 # будто сказанному нельзя верить.
 import html
 import json
+from datetime import datetime
 import logging
 
 from aiogram import Router, F
@@ -628,6 +629,10 @@ async def build(kind: str = "g") -> tuple:
         return {}, f"JSON не разобрался: {e}"
 
     data = tidy(compact(normalise(data)))
+    # Из чего собрано. Без этого на вопрос «тема непонятно откуда»
+    # ответить нечем: заголовки дня к вечеру уже другие.
+    data["from"] = source.strip()[:700]
+    data["built_at"] = datetime.now().strftime("%d.%m.%Y %H:%M")
     problem = check(data)
     if problem:
         return {}, problem
@@ -687,13 +692,13 @@ def _node_kb(kind: str, tree_id: str, node: dict,
         rows.append([InlineKeyboardButton(text=str(option["label"])[:64],
                                           callback_data=prefix + target)])
     if not rows:
-        # Конец ветки: отсюда либо в другую тему, либо в раздел — но не
+        # Конец ветки: отсюда либо в соседнюю тему, либо в раздел — но не
         # в пустоту. Человек дочитал и должен видеть, куда идти дальше.
         #
-        # «Другие темы» ведут в общий список, а не в список своего вида:
-        # дочитавшему про ставку незачем объяснять, что генетика живёт за
-        # другой кнопкой. Он читал разбор, и дальше ему тоже разбор.
-        back = ("trd_" if draft else "tre_") + ALL + "_list"
+        # Соседние темы — только своего вида. Раньше отсюда вёл общий
+        # список, и дочитавший разбор про гены упирался в ставку ЦБ:
+        # раздел должен быть про то, что на нём написано.
+        back = ("trd_" if draft else "tre_") + kind + "_list"
         rows.append([InlineKeyboardButton(text="📚 Другие темы",
                                           callback_data=back)])
         home = ("intellect_genetics" if kind == "g" else "go_home")
@@ -707,13 +712,10 @@ def _list_kb(kind: str, data: dict, draft: bool) -> InlineKeyboardMarkup:
     rows = [[InlineKeyboardButton(text=body.get("title", tree_id)[:60],
                                   callback_data=f"{prefix}{tree_id}_start")]
             for tree_id, body in (data.get("trees") or {}).items()]
-    # Выход в общий список. Он здесь затем же, зачем когда-то свели три
-    # кнопки в одну: человек, пришедший из поста про гены, должен иметь
-    # возможность узнать, что разборы есть и про другое. Разница в том,
-    # что теперь это второй шаг, а не первый.
-    if not draft:
-        rows.append([InlineKeyboardButton(text="🌳 Другие разборы",
-                                          callback_data="learn_open")])
+    # Выхода в общий список отсюда нет намеренно. Он тут был, и из
+    # списка тем по генетике одно нажатие уводило в экономику — внутри
+    # раздела, который человек открыл ради генов. Общий список остаётся
+    # доступен своей кнопкой в меню, но не из темы.
     rows.append([InlineKeyboardButton(text="⇦", callback_data="go_home")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
