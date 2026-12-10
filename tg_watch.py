@@ -17,7 +17,10 @@ import logging
 import re
 
 from aiogram import Router, F, Bot
-from aiogram.types import Message
+from aiogram.types import (Message, CallbackQuery, InlineKeyboardMarkup,
+                           InlineKeyboardButton)
+from aiogram.fsm.context import FSMContext
+from aiogram.fsm.state import StatesGroup, State
 
 import config
 import database
@@ -116,6 +119,38 @@ async def fetch(name: str) -> list:
     return parse(page, name)
 
 
+DRAFT_KEY = "tg_draft_"       # + имя/номер: заготовка поста под правку
+
+
+class Draft(StatesGroup):
+    waiting_text = State()
+
+
+def _draft_key(name: str, num) -> str:
+    return f"{DRAFT_KEY}{name}_{num}"
+
+
+def draft_text(name: str, num: int, text: str) -> str:
+    """Заготовка поста для своего канала.
+
+    Чужой текст — это материал, а не публикация: своими словами о нём
+    расскажет владелица, кнопка «Править» для того и стоит. Ссылка на
+    источник идёт последней строкой: сверху должна быть новость, а не
+    чужое имя, иначе пост читается как пересылка.
+    """
+    body = (text or "").strip()
+    return f"{body}\n\n{POST.format(name=name, num=num)}"
+
+
+def card_kb(name: str, num: int) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="✍️ Править и отправить",
+                              callback_data=f"tgw_edit_{name}_{num}")],
+        [InlineKeyboardButton(text="📣 Отправить как есть",
+                              callback_data=f"tgw_send_{name}_{num}")],
+    ])
+
+
 def card(name: str, num: int, text: str) -> str:
     """Карточка поста для личного сообщения"""
     head = "🔔 <b>Новое у @{0}</b>".format(html.escape(name))
@@ -154,7 +189,10 @@ async def check(bot: Bot) -> str:
             if first_run or sent >= PER_RUN:
                 continue
             try:
+                await database.set_setting(_draft_key(name, num),
+                                           draft_text(name, num, text))
                 await bot.send_message(config.ADMIN_ID, card(name, num, text),
+                                       reply_markup=card_kb(name, num),
                                        disable_web_page_preview=True)
                 sent += 1
                 await asyncio.sleep(0.6)
@@ -240,3 +278,104 @@ async def watch_command(message: Message, bot: Bot):
         await message.answer(f"✅ Больше не слежу за @{who}")
     else:
         await message.answer("❌ Только add, del или now")
+
+
+# ───────────────── из чужой новости — свой пост ─────────────────
+#
+# Кнопки стоят на карточке, а не где-то в кабинете: решение «об этом
+# стоит написать» принимается в ту же секунду, когда новость прочитана.
+# Если за ним надо куда-то идти, оно не принимается вовсе.
+
+def _parse(data: str, prefix: str):
+    """(имя канала, номер поста) из callback_data"""
+    rest = data[len(prefix):]
+    name, _, num = rest.rpartition("_")
+    return name, num
+
+
+async def _draft(name: str, num) -> str:
+    return (await database.get_setting(_draft_key(name, num)) or "").strip()
+
+
+def _preview(body: str) -> str:
+    return ("📝 <b>Так уйдёт в канал</b>\n\n" + body
+            + "\n\n<i>Ничего ещё не отправлено.</i>")
+
+
+def _preview_kb(name: str, num) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="📣 Отправить в канал",
+                              callback_data=f"tgw_send_{name}_{num}")],
+        [InlineKeyboardButton(text="✍️ Переписать",
+                              callback_data=f"tgw_edit_{name}_{num}")],
+    ])
+
+
+@router.callback_query(F.data.startswith("tgw_edit_"))
+async def edit_draft(call: CallbackQuery, state: FSMContext):
+    if not config.is_admin(call.from_user.id):
+        await call.answer()
+        return
+    name, num = _parse(call.data, "tgw_edit_")
+    await call.answer()
+    await state.set_state(Draft.waiting_text)
+    await state.update_data(tgw_name=name, tgw_num=num)
+    body = await _draft(name, num)
+    await call.message.answer(
+        "✍️ Пришлите свой текст — он заменит заготовку целиком.\n\n"
+        "Ссылку на источник допишу последней строкой сама, "
+        "повторять её не нужно.\n\n"
+        f"<i>Сейчас заготовка такая:</i>\n\n{html.escape(body[:900])}",
+        disable_web_page_preview=True)
+
+
+@router.message(Draft.waiting_text)
+async def take_draft(message: Message, state: FSMContext):
+    if not config.is_admin(message.from_user.id):
+        return
+    data = await state.get_data()
+    await state.clear()
+    name, num = data.get("tgw_name"), data.get("tgw_num")
+    body = (message.html_text or message.text or "").strip()
+    if not body:
+        await message.answer("Пусто — заготовка осталась прежней.")
+        return
+    link = POST.format(name=name, num=num)
+    if link not in body:
+        body = f"{body}\n\n{link}"
+    await database.set_setting(_draft_key(name, num), body)
+    await message.answer(_preview(body), reply_markup=_preview_kb(name, num),
+                         disable_web_page_preview=True)
+
+
+@router.callback_query(F.data.startswith("tgw_send_"))
+async def send_draft(call: CallbackQuery, bot: Bot):
+    """Отправить в канал журнала — тот же, куда идёт выпуск."""
+    if not config.is_admin(call.from_user.id):
+        await call.answer()
+        return
+    name, num = _parse(call.data, "tgw_send_")
+    body = await _draft(name, num)
+    if not body:
+        await call.answer("Заготовка потерялась")
+        return
+
+    import digest
+    chat, thread = await digest._target()
+    if not chat:
+        await call.answer()
+        await call.message.answer("Канал не задан.")
+        return
+
+    await call.answer("Отправляю…")
+    try:
+        sent = await bot.send_message(chat, body, message_thread_id=thread,
+                                      disable_web_page_preview=False)
+    except Exception as e:
+        logging.error(f"Пост из чужой новости не ушёл: {e}")
+        await call.message.answer(f"Не ушло: {html.escape(str(e))}")
+        return
+    await call.message.answer(
+        f"✅ Опубликовано. <a href=\"https://t.me/c/"
+        f"{str(chat).removeprefix('-100')}/{sent.message_id}\">Посмотреть</a>",
+        disable_web_page_preview=True)
