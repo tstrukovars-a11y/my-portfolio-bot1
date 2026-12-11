@@ -362,6 +362,423 @@
               }
             ]
           }
+        },
+        "aeroport": {
+          "title": "✈️ À l'aéroport",
+          "level": 1,
+          "free": true,
+          "cards": [
+            {
+              "id": "fr.passeport",
+              "emoji": "🛂",
+              "word": "le passeport",
+              "lines": [
+                {
+                  "q": "Votre passeport, s'il vous plaît.",
+                  "a": "Le voici."
+                },
+                {
+                  "q": "C'est votre passeport ?",
+                  "a": "Oui, c'est le mien."
+                }
+              ]
+            },
+            {
+              "id": "fr.billet",
+              "emoji": "🎫",
+              "word": "le billet",
+              "lines": [
+                {
+                  "q": "Vous avez votre billet ?",
+                  "a": "Oui, il est ici."
+                }
+              ]
+            },
+            {
+              "id": "fr.valise",
+              "emoji": "🧳",
+              "word": "la valise",
+              "lines": [
+                {
+                  "q": "C'est votre valise ?",
+                  "a": "Oui, c'est la mienne."
+                },
+                {
+                  "q": "Une valise ou deux ?",
+                  "a": "Une seule."
+                }
+              ]
+            },
+            {
+              "id": "fr.porte",
+              "emoji": "🚪",
+              "word": "la porte",
+              "lines": [
+                {
+                  "q": "C'est quelle porte ?",
+                  "a": "La porte douze."
+                }
+              ]
+            },
+            {
+              "id": "fr.retard",
+              "emoji": "⏰",
+              "word": "le retard",
+              "lines": [
+                {
+                  "q": "Le vol a du retard ?",
+                  "a": "Oui, une heure."
+                }
+              ]
+            },
+            {
+              "id": "fr.sortie",
+              "emoji": "🚏",
+              "word": "la sortie",
+              "lines": [
+                {
+                  "q": "Où est la sortie ?",
+                  "a": "Tout droit."
+                }
+              ]
+            }
+          ],
+          "dialog": {
+            "title": "✈️ Au contrôle",
+            "turns": [
+              {
+                "who": "🛂",
+                "text": "Bonjour. Votre passeport, s'il vous plaît."
+              },
+              {
+                "who": "🙋",
+                "text": "Le voici."
+              },
+              {
+                "who": "🛂",
+                "text": "Vous restez combien de temps ?"
+              },
+              {
+                "who": "🙋",
+                "text": "Une semaine."
+              },
+              {
+                "who": "🛂",
+                "text": "Bon séjour !"
+              },
+              {
+                "who": "🙋",
+                "text": "Merci beaucoup !"
+              }
+            ]
+          }
+        },
+        "hotel": {
+          "title": "🏨 À l'hôtel",
+          "level": 1,
+          "cards": [
+            {
+              "id": "fr.chambre",
+              "emoji": "🛏",
+              "word": "une chambre",
+              "lines": [
+                {
+                  "q": "J'ai une réservation.",
+                  "a": "À quel nom ?"
+                },
+                {
+                  "q": "Une chambre pour deux nuits.",
+                  "a": "Très bien."
+                }
+              ]
+            },
+            {
+              "id": "fr.cle",
+              "emoji": "🔑",
+              "word": "la clé",
+              "lines": [
+                {
+                  "q": "Voici votre clé.",
+                  "a": "Merci."
+                }
+              ]
+            },
+            {
+              "id": "fr.etage",
+              "emoji": "🛗",
+              "word": "l'étage",
+              "lines": [
+                {
+                  "q": "C'est à quel étage ?",
+                  "a": "Au troisième."
+                }
+              ]
+            },
+            {
+              "id": "fr.petitdej",
+              "emoji": "🥐",
+              "word": "le petit-déjeuner",
+              "lines": [
+                {
+                  "q": "Le petit-déjeuner est à quelle heure ?",
+                  "a": "De sept à dix heures."
+                }
+              ]
+            },
+            {
+              "id": "fr.motdepasse",
+              "emoji": "📶",
+              "word": "le mot de passe",
+              "lines": [
+                {
+                  "q": "Quel est le mot de passe ?",
+                  "a": "Il est sur la carte."
+                }
+              ]
+            },
+            {
+              "id": "fr.bagages",
+              "emoji": "🧳",
+              "word": "les bagages",
+              "lines": [
+                {
+                  "q": "Je peux laisser mes bagages ?",
+                  "a": "Oui, bien sûr."
+                }
+              ]
+            }
+          ],
+          "dialog": {
+            "title": "🏨 L'arrivée",
+            "turns": [
+              {
+                "who": "🙋",
+                "text": "Bonjour, j'ai une réservation."
+              },
+              {
+                "who": "🧑‍💼",
+                "text": "À quel nom ?"
+              },
+              {
+                "who": "🙋",
+                "text": "Au nom de Marie."
+              },
+              {
+                "who": "🧑‍💼",
+                "text": "Voici votre clé. Chambre quinze, au troisième."
+              },
+              {
+                "who": "🙋",
+                "text": "Le petit-déjeuner est à quelle heure ?"
+              },
+              {
+                "who": "🧑‍💼",
+                "text": "De sept à dix heures."
+              }
+            ]
+          }
+        },
+        "route": {
+          "title": "🚕 Se déplacer",
+          "level": 2,
+          "cards": [
+            {
+              "id": "fr.taxi",
+              "emoji": "🚕",
+              "word": "un taxi",
+              "lines": [
+                {
+                  "q": "Je voudrais un taxi.",
+                  "a": "Il arrive."
+                }
+              ]
+            },
+            {
+              "id": "fr.adresse",
+              "emoji": "📍",
+              "word": "l'adresse",
+              "lines": [
+                {
+                  "q": "Quelle est l'adresse ?",
+                  "a": "Rue Victor Hugo, numéro dix."
+                }
+              ]
+            },
+            {
+              "id": "fr.combien",
+              "emoji": "💶",
+              "word": "combien",
+              "lines": [
+                {
+                  "q": "C'est combien ?",
+                  "a": "Vingt euros."
+                }
+              ]
+            },
+            {
+              "id": "fr.gare",
+              "emoji": "🚉",
+              "word": "la gare",
+              "lines": [
+                {
+                  "q": "À la gare, s'il vous plaît.",
+                  "a": "D'accord."
+                }
+              ]
+            },
+            {
+              "id": "fr.arret",
+              "emoji": "🚌",
+              "word": "l'arrêt",
+              "lines": [
+                {
+                  "q": "Où est l'arrêt du bus ?",
+                  "a": "Juste là, à droite."
+                }
+              ]
+            },
+            {
+              "id": "fr.loin",
+              "emoji": "🗺",
+              "word": "loin",
+              "lines": [
+                {
+                  "q": "C'est loin ?",
+                  "a": "Non, dix minutes à pied."
+                }
+              ]
+            }
+          ],
+          "dialog": {
+            "title": "🚕 En taxi",
+            "turns": [
+              {
+                "who": "🙋",
+                "text": "Bonjour, à la gare, s'il vous plaît."
+              },
+              {
+                "who": "🧑‍✈️",
+                "text": "D'accord. Vous êtes pressé ?"
+              },
+              {
+                "who": "🙋",
+                "text": "Oui, un peu."
+              },
+              {
+                "who": "🧑‍✈️",
+                "text": "Nous y sommes."
+              },
+              {
+                "who": "🙋",
+                "text": "C'est combien ?"
+              },
+              {
+                "who": "🧑‍✈️",
+                "text": "Vingt euros."
+              }
+            ]
+          }
+        },
+        "achats": {
+          "title": "🛒 Payer et acheter",
+          "level": 2,
+          "cards": [
+            {
+              "id": "fr.carte",
+              "emoji": "💳",
+              "word": "la carte",
+              "lines": [
+                {
+                  "q": "Vous payez par carte ?",
+                  "a": "Oui, par carte."
+                }
+              ]
+            },
+            {
+              "id": "fr.especes",
+              "emoji": "💶",
+              "word": "en espèces",
+              "lines": [
+                {
+                  "q": "En espèces ou par carte ?",
+                  "a": "En espèces."
+                }
+              ]
+            },
+            {
+              "id": "fr.prix",
+              "emoji": "🏷",
+              "word": "le prix",
+              "lines": [
+                {
+                  "q": "Ça coûte combien ?",
+                  "a": "Huit euros."
+                }
+              ]
+            },
+            {
+              "id": "fr.pharmacie",
+              "emoji": "💊",
+              "word": "la pharmacie",
+              "lines": [
+                {
+                  "q": "Où est la pharmacie ?",
+                  "a": "Au coin de la rue."
+                }
+              ]
+            },
+            {
+              "id": "fr.monnaie",
+              "emoji": "🪙",
+              "word": "la monnaie",
+              "lines": [
+                {
+                  "q": "Vous avez la monnaie ?",
+                  "a": "Non, désolé."
+                }
+              ]
+            },
+            {
+              "id": "fr.ouvert",
+              "emoji": "🕐",
+              "word": "ouvert",
+              "lines": [
+                {
+                  "q": "Vous êtes ouverts demain ?",
+                  "a": "Oui, à partir de neuf heures."
+                }
+              ]
+            }
+          ],
+          "dialog": {
+            "title": "🛒 À la caisse",
+            "turns": [
+              {
+                "who": "🙋",
+                "text": "Bonjour. Ça coûte combien ?"
+              },
+              {
+                "who": "🧑‍💼",
+                "text": "Huit euros. Vous payez par carte ?"
+              },
+              {
+                "who": "🙋",
+                "text": "Oui, par carte."
+              },
+              {
+                "who": "🧑‍💼",
+                "text": "Vous voulez un sac ?"
+              },
+              {
+                "who": "🙋",
+                "text": "Non, merci."
+              },
+              {
+                "who": "🧑‍💼",
+                "text": "Bonne journée !"
+              }
+            ]
+          }
         }
       }
     },
@@ -965,6 +1382,423 @@
               }
             ]
           }
+        },
+        "sdeteufa": {
+          "title": "✈️ בשדה התעופה",
+          "level": 1,
+          "free": true,
+          "cards": [
+            {
+              "id": "he.darkon",
+              "emoji": "🛂",
+              "word": "דרכון",
+              "lines": [
+                {
+                  "q": "דרכון בבקשה",
+                  "a": "בבקשה"
+                },
+                {
+                  "q": "זה הדרכון שלך?",
+                  "a": "כן, שלי"
+                }
+              ]
+            },
+            {
+              "id": "he.kartis",
+              "emoji": "🎫",
+              "word": "כרטיס",
+              "lines": [
+                {
+                  "q": "יש לך כרטיס?",
+                  "a": "כן, הנה"
+                }
+              ]
+            },
+            {
+              "id": "he.mizvada",
+              "emoji": "🧳",
+              "word": "מזוודה",
+              "lines": [
+                {
+                  "q": "זאת המזוודה שלך?",
+                  "a": "כן, שלי"
+                },
+                {
+                  "q": "מזוודה אחת או שתיים?",
+                  "a": "אחת"
+                }
+              ]
+            },
+            {
+              "id": "he.shaar",
+              "emoji": "🚪",
+              "word": "שער",
+              "lines": [
+                {
+                  "q": "איזה שער?",
+                  "a": "שער שתים עשרה"
+                }
+              ]
+            },
+            {
+              "id": "he.ichur",
+              "emoji": "⏰",
+              "word": "איחור",
+              "lines": [
+                {
+                  "q": "יש איחור?",
+                  "a": "כן, שעה"
+                }
+              ]
+            },
+            {
+              "id": "he.yetsia",
+              "emoji": "🚏",
+              "word": "יציאה",
+              "lines": [
+                {
+                  "q": "איפה היציאה?",
+                  "a": "ישר"
+                }
+              ]
+            }
+          ],
+          "dialog": {
+            "title": "✈️ בביקורת דרכונים",
+            "turns": [
+              {
+                "who": "🛂",
+                "text": "שלום, דרכון בבקשה"
+              },
+              {
+                "who": "🙋",
+                "text": "בבקשה"
+              },
+              {
+                "who": "🛂",
+                "text": "לכמה זמן אתם כאן?"
+              },
+              {
+                "who": "🙋",
+                "text": "שבוע"
+              },
+              {
+                "who": "🛂",
+                "text": "ביקור נעים"
+              },
+              {
+                "who": "🙋",
+                "text": "תודה רבה"
+              }
+            ]
+          }
+        },
+        "malon": {
+          "title": "🏨 במלון",
+          "level": 1,
+          "cards": [
+            {
+              "id": "he.cheder",
+              "emoji": "🛏",
+              "word": "חדר",
+              "lines": [
+                {
+                  "q": "יש לי הזמנה",
+                  "a": "על שם מי?"
+                },
+                {
+                  "q": "חדר לשני לילות",
+                  "a": "בסדר גמור"
+                }
+              ]
+            },
+            {
+              "id": "he.mafteach",
+              "emoji": "🔑",
+              "word": "מפתח",
+              "lines": [
+                {
+                  "q": "הנה המפתח",
+                  "a": "תודה"
+                }
+              ]
+            },
+            {
+              "id": "he.koma",
+              "emoji": "🛗",
+              "word": "קומה",
+              "lines": [
+                {
+                  "q": "באיזו קומה?",
+                  "a": "בקומה שלוש"
+                }
+              ]
+            },
+            {
+              "id": "he.aruchatboker",
+              "emoji": "🥐",
+              "word": "ארוחת בוקר",
+              "lines": [
+                {
+                  "q": "מתי ארוחת בוקר?",
+                  "a": "משבע עד עשר"
+                }
+              ]
+            },
+            {
+              "id": "he.sisma",
+              "emoji": "📶",
+              "word": "סיסמה",
+              "lines": [
+                {
+                  "q": "מה הסיסמה?",
+                  "a": "זה כתוב על הכרטיס"
+                }
+              ]
+            },
+            {
+              "id": "he.lehashir",
+              "emoji": "🧳",
+              "word": "להשאיר",
+              "lines": [
+                {
+                  "q": "אפשר להשאיר מזוודה?",
+                  "a": "כן, בוודאי"
+                }
+              ]
+            }
+          ],
+          "dialog": {
+            "title": "🏨 הגעה למלון",
+            "turns": [
+              {
+                "who": "🙋",
+                "text": "שלום, יש לי הזמנה"
+              },
+              {
+                "who": "🧑‍💼",
+                "text": "על שם מי?"
+              },
+              {
+                "who": "🙋",
+                "text": "על שם מריה"
+              },
+              {
+                "who": "🧑‍💼",
+                "text": "הנה המפתח. חדר חמש עשרה, בקומה שלוש"
+              },
+              {
+                "who": "🙋",
+                "text": "מתי ארוחת בוקר?"
+              },
+              {
+                "who": "🧑‍💼",
+                "text": "משבע עד עשר"
+              }
+            ]
+          }
+        },
+        "derech": {
+          "title": "🚕 בדרך",
+          "level": 2,
+          "cards": [
+            {
+              "id": "he.monit",
+              "emoji": "🚕",
+              "word": "מונית",
+              "lines": [
+                {
+                  "q": "אני צריך מונית",
+                  "a": "היא מגיעה"
+                }
+              ]
+            },
+            {
+              "id": "he.ktovet",
+              "emoji": "📍",
+              "word": "כתובת",
+              "lines": [
+                {
+                  "q": "מה הכתובת?",
+                  "a": "רחוב הרצל עשר"
+                }
+              ]
+            },
+            {
+              "id": "he.kama",
+              "emoji": "💶",
+              "word": "כמה",
+              "lines": [
+                {
+                  "q": "כמה זה עולה?",
+                  "a": "שישים שקל"
+                }
+              ]
+            },
+            {
+              "id": "he.tachana",
+              "emoji": "🚉",
+              "word": "תחנה",
+              "lines": [
+                {
+                  "q": "לתחנה בבקשה",
+                  "a": "בסדר"
+                }
+              ]
+            },
+            {
+              "id": "he.otobus",
+              "emoji": "🚌",
+              "word": "אוטובוס",
+              "lines": [
+                {
+                  "q": "איפה האוטובוס?",
+                  "a": "שם, מימין"
+                }
+              ]
+            },
+            {
+              "id": "he.rachok",
+              "emoji": "🗺",
+              "word": "רחוק",
+              "lines": [
+                {
+                  "q": "זה רחוק?",
+                  "a": "לא, עשר דקות ברגל"
+                }
+              ]
+            }
+          ],
+          "dialog": {
+            "title": "🚕 במונית",
+            "turns": [
+              {
+                "who": "🙋",
+                "text": "שלום, לתחנה בבקשה"
+              },
+              {
+                "who": "🧑‍✈️",
+                "text": "בסדר. ממהרים?"
+              },
+              {
+                "who": "🙋",
+                "text": "כן, קצת"
+              },
+              {
+                "who": "🧑‍✈️",
+                "text": "הגענו"
+              },
+              {
+                "who": "🙋",
+                "text": "כמה זה עולה?"
+              },
+              {
+                "who": "🧑‍✈️",
+                "text": "שישים שקל"
+              }
+            ]
+          }
+        },
+        "kniyot": {
+          "title": "🛒 לשלם ולקנות",
+          "level": 2,
+          "cards": [
+            {
+              "id": "he.ashrai",
+              "emoji": "💳",
+              "word": "אשראי",
+              "lines": [
+                {
+                  "q": "מזומן או אשראי?",
+                  "a": "באשראי"
+                }
+              ]
+            },
+            {
+              "id": "he.mezuman",
+              "emoji": "💶",
+              "word": "מזומן",
+              "lines": [
+                {
+                  "q": "אפשר במזומן?",
+                  "a": "כן, בוודאי"
+                }
+              ]
+            },
+            {
+              "id": "he.mechir",
+              "emoji": "🏷",
+              "word": "מחיר",
+              "lines": [
+                {
+                  "q": "כמה זה?",
+                  "a": "שלושים שקל"
+                }
+              ]
+            },
+            {
+              "id": "he.chanut",
+              "emoji": "🏪",
+              "word": "חנות",
+              "lines": [
+                {
+                  "q": "מתי החנות פתוחה?",
+                  "a": "משמונה בבוקר"
+                }
+              ]
+            },
+            {
+              "id": "he.sakit",
+              "emoji": "🛍",
+              "word": "שקית",
+              "lines": [
+                {
+                  "q": "רוצה שקית?",
+                  "a": "לא, תודה"
+                }
+              ]
+            },
+            {
+              "id": "he.patuach",
+              "emoji": "🕐",
+              "word": "פתוח",
+              "lines": [
+                {
+                  "q": "אתם פתוחים מחר?",
+                  "a": "כן, מתשע"
+                }
+              ]
+            }
+          ],
+          "dialog": {
+            "title": "🛒 בקופה",
+            "turns": [
+              {
+                "who": "🙋",
+                "text": "שלום, כמה זה?"
+              },
+              {
+                "who": "🧑‍💼",
+                "text": "שלושים שקל. מזומן או אשראי?"
+              },
+              {
+                "who": "🙋",
+                "text": "באשראי"
+              },
+              {
+                "who": "🧑‍💼",
+                "text": "רוצה שקית?"
+              },
+              {
+                "who": "🙋",
+                "text": "לא, תודה"
+              },
+              {
+                "who": "🧑‍💼",
+                "text": "יום טוב!"
+              }
+            ]
+          }
         }
       },
       "voice": {
@@ -1074,7 +1908,97 @@
         "כן, הנה.": "כֵּן, הִנֵּה.",
         "תעודת זהות, בבקשה.": "תְּעוּדַת זֶהוּת, בְּבַקָּשָׁה.",
         "כדור פעמיים ביום.": "כַּדּוּר פַּעֲמַיִיֽם בְּיוֹם.",
-        "פעמיים ביום. התשלום עשרים שקל.": "פַּעֲמַיִיֽם בְּיוֹם. הַתַּשְׁלוּם עֶשְׂרִים שֶׁקֶל."
+        "פעמיים ביום. התשלום עשרים שקל.": "פַּעֲמַיִיֽם בְּיוֹם. הַתַּשְׁלוּם עֶשְׂרִים שֶׁקֶל.",
+        "דרכון": "דַּרְכּוֹן",
+        "דרכון בבקשה": "דַּרְכּוֹן בְּבַקָּשָׁה",
+        "בבקשה": "בְּבַקָּשָׁה",
+        "זה הדרכון שלך?": "זֶה הַדַּרְכּוֹן שֶׁלְּךָ?",
+        "כן, שלי": "כֵּן, שֶׁלִּי",
+        "כרטיס": "כַּרְטִיס",
+        "יש לך כרטיס?": "יֵשׁ לְךָ כַּרְטִיס?",
+        "כן, הנה": "כֵּן, הִנֵּה",
+        "מזוודה": "מִזְוָודָה",
+        "זאת המזוודה שלך?": "זֹאת הַמִּזְוָודָה שֶׁלְּךָ?",
+        "מזוודה אחת או שתיים?": "מִזְוָודָה אַחַת אוֹ שְׁתַּיִים?",
+        "אחת": "אַחַת",
+        "שער": "שַׁעַר",
+        "איזה שער?": "אֵיזֶה שַׁעַר?",
+        "שער שתים עשרה": "שַׁעַר שְׁתֵּים עֶשְׂרֵה",
+        "איחור": "אִיחוּר",
+        "יש איחור?": "יֵשׁ אִיחוּר?",
+        "כן, שעה": "כֵּן, שָׁעָה",
+        "יציאה": "יְצִיאָה",
+        "איפה היציאה?": "אֵיפֹה הַיְּצִיאָה?",
+        "ישר": "יָשָׁר",
+        "שלום, דרכון בבקשה": "שָׁלוֹם, דַּרְכּוֹן בְּבַקָּשָׁה",
+        "לכמה זמן אתם כאן?": "לְכַמָּה זְמַן אַתֶּם כָּאן?",
+        "שבוע": "שָׁבוּעַ",
+        "ביקור נעים": "בִּיקּוּר נָעִים",
+        "חדר": "חֶדֶר",
+        "יש לי הזמנה": "יֵשׁ לִי הַזְמָנָה",
+        "על שם מי?": "עַל שֵׁם מִי?",
+        "חדר לשני לילות": "חֶדֶר לִשְׁנֵי לֵילוֹת",
+        "בסדר גמור": "בְּסֵדֶר גָּמוּר",
+        "מפתח": "מַפְתֵּחַ",
+        "הנה המפתח": "הִנֵּה הַמַּפְתֵּחַ",
+        "תודה": "תּוֹדָה",
+        "קומה": "קוֹמָה",
+        "באיזו קומה?": "בְּאֵיזוֹ קוֹמָה?",
+        "בקומה שלוש": "בְּקוֹמָה שָׁלוֹשׁ",
+        "ארוחת בוקר": "אֲרוּחַת בּוֹקֶר",
+        "מתי ארוחת בוקר?": "מָתַי אֲרוּחַת בּוֹקֶר?",
+        "משבע עד עשר": "מִשֶּׁבַע עַד עֶשֶׂר",
+        "סיסמה": "סִיסְמָה",
+        "מה הסיסמה?": "מָה הַסִּיסְמָה?",
+        "זה כתוב על הכרטיס": "זֶה כָּתוּב עַל הַכַּרְטִיס",
+        "להשאיר": "לְהַשְׁאִיר",
+        "אפשר להשאיר מזוודה?": "אֶפְשָׁר לְהַשְׁאִיר מִזְוָודָה?",
+        "כן, בוודאי": "כֵּן, בְּווַדַּאי",
+        "שלום, יש לי הזמנה": "שָׁלוֹם, יֵשׁ לִי הַזְמָנָה",
+        "על שם מריה": "עַל שֵׁם מַרְיָה",
+        "הנה המפתח. חדר חמש עשרה, בקומה שלוש": "הִנֵּה הַמַּפְתֵּחַ. חֶדֶר חֲמֵשׁ עֶשְׂרֵה, בְּקוֹמָה שָׁלוֹשׁ",
+        "מונית": "מוֹנִית",
+        "אני צריך מונית": "אֲנִי צָרִיךְ מוֹנִית",
+        "היא מגיעה": "הִיא מַגִּיעָה",
+        "כתובת": "כְּתוֹבֶת",
+        "מה הכתובת?": "מָה הַכְּתוֹבֶת?",
+        "רחוב הרצל עשר": "רְחוֹב הֶרְצֵל עֶשֶׂר",
+        "כמה": "כַּמָּה",
+        "כמה זה עולה?": "כַּמָּה זֶה עוֹלֶה?",
+        "שישים שקל": "שִׁישִּׁים שֶׁקֶל",
+        "תחנה": "תַּחֲנָה",
+        "לתחנה בבקשה": "לַתַּחֲנָה בְּבַקָּשָׁה",
+        "בסדר": "בְּסֵדֶר",
+        "אוטובוס": "אוֹטוֹבּוּס",
+        "איפה האוטובוס?": "אֵיפֹה הָאוֹטוֹבּוּס?",
+        "שם, מימין": "שָׁם, מִיָּמִין",
+        "רחוק": "רָחוֹק",
+        "זה רחוק?": "זֶה רָחוֹק?",
+        "לא, עשר דקות ברגל": "לֹא, עֶשֶׂר דַּקּוֹת בָּרֶגֶל",
+        "שלום, לתחנה בבקשה": "שָׁלוֹם, לַתַּחֲנָה בְּבַקָּשָׁה",
+        "בסדר. ממהרים?": "בְּסֵדֶר. מְמַהֲרִים?",
+        "כן, קצת": "כֵּן, קְצָת",
+        "הגענו": "הִגַּעְנוּ",
+        "אשראי": "אַשְׁרַאי",
+        "מזומן או אשראי?": "מְזוּמָּן אוֹ אַשְׁרַאי?",
+        "באשראי": "בְּאַשְׁרַאי",
+        "מזומן": "מְזוּמָּן",
+        "אפשר במזומן?": "אֶפְשָׁר בִּמְזוּמָּן?",
+        "מחיר": "מְחִיר",
+        "כמה זה?": "כַּמָּה זֶה?",
+        "שלושים שקל": "שְׁלוֹשִׁים שֶׁקֶל",
+        "חנות": "חֲנוּת",
+        "מתי החנות פתוחה?": "מָתַי הַחֲנוּת פְּתוּחָה?",
+        "משמונה בבוקר": "מִשְּׁמוֹנֶה בַּבּוֹקֶר",
+        "שקית": "שַׂקִּית",
+        "רוצה שקית?": "רוֹצֶה שַׂקִּית?",
+        "לא, תודה": "לֹא, תּוֹדָה",
+        "פתוח": "פָּתוּחַ",
+        "אתם פתוחים מחר?": "אַתֶּם פְּתוּחִים מָחָר?",
+        "כן, מתשע": "כֵּן, מִתֵּשַׁע",
+        "שלום, כמה זה?": "שָׁלוֹם, כַּמָּה זֶה?",
+        "שלושים שקל. מזומן או אשראי?": "שְׁלוֹשִׁים שֶׁקֶל. מְזוּמָּן אוֹ אַשְׁרַאי?",
+        "יום טוב!": "יוֹם טוֹב!"
       }
     },
     "en": {
@@ -1305,6 +2229,423 @@
               {
                 "who": "🙋",
                 "text": "I understand. Thank you!"
+              }
+            ]
+          }
+        },
+        "airport": {
+          "title": "✈️ At the airport",
+          "level": 1,
+          "free": true,
+          "cards": [
+            {
+              "id": "en.passport",
+              "emoji": "🛂",
+              "word": "a passport",
+              "lines": [
+                {
+                  "q": "Your passport, please.",
+                  "a": "Here you are."
+                },
+                {
+                  "q": "Is this your passport?",
+                  "a": "Yes, it's mine."
+                }
+              ]
+            },
+            {
+              "id": "en.boarding",
+              "emoji": "🎫",
+              "word": "a boarding pass",
+              "lines": [
+                {
+                  "q": "Do you have your boarding pass?",
+                  "a": "Yes, here it is."
+                }
+              ]
+            },
+            {
+              "id": "en.suitcase",
+              "emoji": "🧳",
+              "word": "a suitcase",
+              "lines": [
+                {
+                  "q": "Is this your suitcase?",
+                  "a": "Yes, it's mine."
+                },
+                {
+                  "q": "One suitcase or two?",
+                  "a": "Just one."
+                }
+              ]
+            },
+            {
+              "id": "en.gate",
+              "emoji": "🚪",
+              "word": "the gate",
+              "lines": [
+                {
+                  "q": "Which gate is it?",
+                  "a": "Gate twelve."
+                }
+              ]
+            },
+            {
+              "id": "en.delay",
+              "emoji": "⏰",
+              "word": "a delay",
+              "lines": [
+                {
+                  "q": "Is the flight delayed?",
+                  "a": "Yes, by one hour."
+                }
+              ]
+            },
+            {
+              "id": "en.exit",
+              "emoji": "🚏",
+              "word": "the exit",
+              "lines": [
+                {
+                  "q": "Where is the exit?",
+                  "a": "Straight ahead."
+                }
+              ]
+            }
+          ],
+          "dialog": {
+            "title": "✈️ At passport control",
+            "turns": [
+              {
+                "who": "🛂",
+                "text": "Good morning. Your passport, please."
+              },
+              {
+                "who": "🙋",
+                "text": "Here you are."
+              },
+              {
+                "who": "🛂",
+                "text": "How long are you staying?"
+              },
+              {
+                "who": "🙋",
+                "text": "One week."
+              },
+              {
+                "who": "🛂",
+                "text": "Enjoy your stay."
+              },
+              {
+                "who": "🙋",
+                "text": "Thank you very much."
+              }
+            ]
+          }
+        },
+        "hotel": {
+          "title": "🏨 At the hotel",
+          "level": 1,
+          "cards": [
+            {
+              "id": "en.room",
+              "emoji": "🛏",
+              "word": "a room",
+              "lines": [
+                {
+                  "q": "I have a reservation.",
+                  "a": "What name is it under?"
+                },
+                {
+                  "q": "A room for two nights.",
+                  "a": "That's fine."
+                }
+              ]
+            },
+            {
+              "id": "en.key",
+              "emoji": "🔑",
+              "word": "the key",
+              "lines": [
+                {
+                  "q": "Here is your key.",
+                  "a": "Thank you."
+                }
+              ]
+            },
+            {
+              "id": "en.floor",
+              "emoji": "🛗",
+              "word": "the floor",
+              "lines": [
+                {
+                  "q": "Which floor is it on?",
+                  "a": "The third floor."
+                }
+              ]
+            },
+            {
+              "id": "en.breakfast",
+              "emoji": "🥐",
+              "word": "breakfast",
+              "lines": [
+                {
+                  "q": "What time is breakfast?",
+                  "a": "From seven to ten."
+                }
+              ]
+            },
+            {
+              "id": "en.password",
+              "emoji": "📶",
+              "word": "the password",
+              "lines": [
+                {
+                  "q": "What is the password?",
+                  "a": "It's on the card."
+                }
+              ]
+            },
+            {
+              "id": "en.luggage",
+              "emoji": "🧳",
+              "word": "luggage",
+              "lines": [
+                {
+                  "q": "Can I leave my luggage here?",
+                  "a": "Yes, of course."
+                }
+              ]
+            }
+          ],
+          "dialog": {
+            "title": "🏨 Checking in",
+            "turns": [
+              {
+                "who": "🙋",
+                "text": "Hello, I have a reservation."
+              },
+              {
+                "who": "🧑‍💼",
+                "text": "What name is it under?"
+              },
+              {
+                "who": "🙋",
+                "text": "Under Maria."
+              },
+              {
+                "who": "🧑‍💼",
+                "text": "Here is your key. Room fifteen, on the third floor."
+              },
+              {
+                "who": "🙋",
+                "text": "What time is breakfast?"
+              },
+              {
+                "who": "🧑‍💼",
+                "text": "From seven to ten."
+              }
+            ]
+          }
+        },
+        "around": {
+          "title": "🚕 Getting around",
+          "level": 2,
+          "cards": [
+            {
+              "id": "en.taxi",
+              "emoji": "🚕",
+              "word": "a taxi",
+              "lines": [
+                {
+                  "q": "I need a taxi.",
+                  "a": "It's on its way."
+                }
+              ]
+            },
+            {
+              "id": "en.address",
+              "emoji": "📍",
+              "word": "the address",
+              "lines": [
+                {
+                  "q": "What is the address?",
+                  "a": "Ten Green Street."
+                }
+              ]
+            },
+            {
+              "id": "en.howmuch",
+              "emoji": "💶",
+              "word": "how much",
+              "lines": [
+                {
+                  "q": "How much is it?",
+                  "a": "Twenty pounds."
+                }
+              ]
+            },
+            {
+              "id": "en.station",
+              "emoji": "🚉",
+              "word": "the station",
+              "lines": [
+                {
+                  "q": "To the station, please.",
+                  "a": "All right."
+                }
+              ]
+            },
+            {
+              "id": "en.busstop",
+              "emoji": "🚌",
+              "word": "the bus stop",
+              "lines": [
+                {
+                  "q": "Where is the bus stop?",
+                  "a": "Over there, on the right."
+                }
+              ]
+            },
+            {
+              "id": "en.far",
+              "emoji": "🗺",
+              "word": "far",
+              "lines": [
+                {
+                  "q": "Is it far?",
+                  "a": "No, ten minutes on foot."
+                }
+              ]
+            }
+          ],
+          "dialog": {
+            "title": "🚕 In a taxi",
+            "turns": [
+              {
+                "who": "🙋",
+                "text": "Hello, to the station, please."
+              },
+              {
+                "who": "🧑‍✈️",
+                "text": "All right. Are you in a hurry?"
+              },
+              {
+                "who": "🙋",
+                "text": "Yes, a little."
+              },
+              {
+                "who": "🧑‍✈️",
+                "text": "Here we are."
+              },
+              {
+                "who": "🙋",
+                "text": "How much is it?"
+              },
+              {
+                "who": "🧑‍✈️",
+                "text": "Twenty pounds."
+              }
+            ]
+          }
+        },
+        "paying": {
+          "title": "🛒 Paying and shopping",
+          "level": 2,
+          "cards": [
+            {
+              "id": "en.card",
+              "emoji": "💳",
+              "word": "a card",
+              "lines": [
+                {
+                  "q": "Cash or card?",
+                  "a": "By card, please."
+                }
+              ]
+            },
+            {
+              "id": "en.cash",
+              "emoji": "💶",
+              "word": "cash",
+              "lines": [
+                {
+                  "q": "Can I pay in cash?",
+                  "a": "Yes, of course."
+                }
+              ]
+            },
+            {
+              "id": "en.price",
+              "emoji": "🏷",
+              "word": "the price",
+              "lines": [
+                {
+                  "q": "How much does it cost?",
+                  "a": "Eight pounds."
+                }
+              ]
+            },
+            {
+              "id": "en.pharmacy",
+              "emoji": "💊",
+              "word": "a pharmacy",
+              "lines": [
+                {
+                  "q": "Where is the pharmacy?",
+                  "a": "Around the corner."
+                }
+              ]
+            },
+            {
+              "id": "en.receipt",
+              "emoji": "🧾",
+              "word": "a receipt",
+              "lines": [
+                {
+                  "q": "Would you like a receipt?",
+                  "a": "Yes, please."
+                }
+              ]
+            },
+            {
+              "id": "en.open",
+              "emoji": "🕐",
+              "word": "open",
+              "lines": [
+                {
+                  "q": "Are you open tomorrow?",
+                  "a": "Yes, from nine."
+                }
+              ]
+            }
+          ],
+          "dialog": {
+            "title": "🛒 At the till",
+            "turns": [
+              {
+                "who": "🙋",
+                "text": "Hello. How much does it cost?"
+              },
+              {
+                "who": "🧑‍💼",
+                "text": "Eight pounds. Cash or card?"
+              },
+              {
+                "who": "🙋",
+                "text": "By card, please."
+              },
+              {
+                "who": "🧑‍💼",
+                "text": "Do you need a bag?"
+              },
+              {
+                "who": "🙋",
+                "text": "No, thank you."
+              },
+              {
+                "who": "🧑‍💼",
+                "text": "Have a good day."
               }
             ]
           }

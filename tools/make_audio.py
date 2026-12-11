@@ -91,11 +91,16 @@ MAC_RATE = {"he": 150, "fr": 165, "en": 165}
 
 
 def say_engine(code: str, text: str):
+    # Со сроком: «say» изредка дочитывает файл до конца и не выходит, и
+    # тогда вся озвучка встаёт на одной фразе. Полминуты хватает на любую
+    # из наших с запасом; зависшую пропускаем и чиним повторным запуском —
+    # готовые файлы он не трогает.
     raw = os.path.join(SAMPLE, f"_say_{digest(text)}.aiff")
     os.makedirs(os.path.dirname(raw), exist_ok=True)
     try:
         subprocess.run(["say", "-v", MAC_VOICES[code], "-r", str(MAC_RATE[code]),
-                        "-o", raw, text], check=True, capture_output=True)
+                        "-o", raw, text], check=True, capture_output=True,
+                       timeout=30)
         with open(raw, "rb") as f:
             return f.read(), "aiff"
     finally:

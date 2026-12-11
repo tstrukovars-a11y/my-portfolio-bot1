@@ -54,7 +54,18 @@ def skill_of(code: str) -> str:
 
 
 def free_topics(code: str) -> list:
-    return list(((content().get(code) or {}).get("topics") or {}))[:FREE_TOPICS]
+    """Какие темы открыты без оплаты.
+
+    Первая тема языка — всегда, как и было. Плюс те, у которых в
+    lang.json стоит "free": по одной бесплатной теме мало, когда в один
+    и тот же экран приходят из двух разных мест: в «Путешествиях» первой
+    темой оказалась бы школа или поликлиника, а едущему нужен аэропорт.
+    Флагом, а не перестановкой: иначе тема, которая у человека была
+    открыта, закрылась бы при добавлении новой.
+    """
+    topics = (content().get(code) or {}).get("topics") or {}
+    out = list(topics)[:FREE_TOPICS]
+    return out + [k for k, t in topics.items() if t.get("free") and k not in out]
 
 _content = None
 

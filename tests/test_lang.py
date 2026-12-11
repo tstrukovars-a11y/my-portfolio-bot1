@@ -256,6 +256,52 @@ def test_language_screen_is_not_a_dead_end():
                for row in lang._langs_kb().inline_keyboard for b in row)
 
 
+# --- в поездке --------------------------------------------------------
+#
+# Темы первого набора — про жизнь на месте: школа, поликлиника, врач,
+# больничная касса. Едущему нужно другое, а приходит он в тот же экран
+# из «Путешествий».
+
+ROAD = {"fr": ("aeroport", "hotel", "route", "achats"),
+        "en": ("airport", "hotel", "around", "paying"),
+        "he": ("sdeteufa", "malon", "derech", "kniyot")}
+
+
+@pytest.mark.parametrize("code", sorted(ROAD))
+def test_road_topics_exist_in_every_language(code):
+    """Один язык без дорожных тем — и человек, собравшийся именно туда,
+    упирается в поликлинику."""
+    topics = lang.content()[code]["topics"]
+    missing = [k for k in ROAD[code] if k not in topics]
+    assert not missing, missing
+
+
+@pytest.mark.parametrize("code", sorted(ROAD))
+def test_free_sample_works_for_a_traveller(code):
+    """Бесплатная тема — витрина. Из «Путешествий» ею не может быть
+    школа: человек пришёл не за ней и до покупки не дойдёт."""
+    free = lang.free_topics(code)
+    assert any(k in free for k in ROAD[code]), free
+
+
+@pytest.mark.parametrize("code", sorted(ROAD))
+def test_new_topics_do_not_close_the_old_free_one(code):
+    """Бесплатных тем прибавилось — значит, флагом, а не перестановкой.
+    Перестановка закрыла бы тему, которая у человека уже была открыта."""
+    first = list(lang.content()[code]["topics"])[0]
+    assert first in lang.free_topics(code)
+
+
+@pytest.mark.parametrize("code", sorted(ROAD))
+def test_road_topics_are_heard_not_read(code):
+    """Правило модуля то же: сначала слышно. Тема без звука — это
+    карточки, которые урок молча выбросит."""
+    for key in ROAD[code]:
+        for card in lang.content()[code]["topics"][key]["cards"]:
+            assert lang.audio_path(code, card["word"]), \
+                f"{code}/{key}: {card['word']} без звука"
+
+
 # --- ступени ----------------------------------------------------------
 #
 # Уровень определяет не сложность слов, а то, на что человек опирается:
