@@ -104,10 +104,16 @@ def test_card_counts_awaited_matches(quiet_db, monkeypatch):
 
 
 def test_card_offers_nothing_but_the_essentials(quiet_db):
-    """Ради этого всё и делалось: ни разделов, ни предложений."""
+    """Ради этого всё и делалось: ни разделов, ни предложений.
+
+    Новости встали рядом с погодой в той же строке, а не отдельным
+    пунктом: это то же самое место человека, просто другой вопрос к
+    нему. Строк на экране от этого не прибавилось.
+    """
     _, markup = run(personal.card(42))
     data = [b.callback_data for row in markup.inline_keyboard for b in row]
-    assert data == ["wx_again", "subs_open", "go_home"]
+    assert data == ["wx_again", "city_news", "subs_open", "go_home"]
+    assert len(markup.inline_keyboard) == 3
 
 
 def test_the_rest_is_one_discreet_line(quiet_db):

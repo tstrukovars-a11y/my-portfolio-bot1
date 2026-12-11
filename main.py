@@ -50,6 +50,7 @@ import tennis_rank
 import art_shop
 import checklist
 import advcake
+import citynews
 import weather
 import book_find
 import invite_card
@@ -692,6 +693,7 @@ async def main():
     dp.include_router(bills.router)
     dp.include_router(timed.router)
     dp.include_router(weather.router)
+    dp.include_router(citynews.router)
     dp.include_router(book_find.router)
     dp.include_router(invite_card.router)
     dp.include_router(commands.router)

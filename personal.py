@@ -79,7 +79,8 @@ async def card(user_id: int) -> tuple:
         lines.append(f"🎾 Жду начала матчей: {waiting}")
 
     rows = [
-        [InlineKeyboardButton(text="🌦 Погода", callback_data="wx_again")],
+        [InlineKeyboardButton(text="🌦 Погода", callback_data="wx_again"),
+         InlineKeyboardButton(text="📰 Новости", callback_data="city_news")],
         [InlineKeyboardButton(text="🔔 Что присылать", callback_data="subs_open")],
         [InlineKeyboardButton(text="Посмотреть всё остальное",
                               callback_data="go_home")],

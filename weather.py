@@ -224,9 +224,13 @@ def _text(data: dict, place: str) -> str:
 
 
 def _again_kb() -> InlineKeyboardMarkup:
+    # Новости — рядом с погодой и по тому же месту. Человек уже сказал,
+    # где он; спрашивать второй раз ради новостей незачем.
     return InlineKeyboardMarkup(inline_keyboard=[[
         InlineKeyboardButton(text="🔄 Обновить", callback_data="wx_again"),
-        InlineKeyboardButton(text="📍 Сменить место", callback_data="wx_change")]])
+        InlineKeyboardButton(text="📰 Новости", callback_data="city_news")],
+        [InlineKeyboardButton(text="📍 Сменить место",
+                              callback_data="wx_change")]])
 
 
 async def _send(target, user_id: int) -> bool:
@@ -263,9 +267,16 @@ ASK_TEXT = ("🌦 <b>Какая у вас погода</b>\n\n"
             "километра, чтобы не спрашивать каждый раз.")
 
 
-async def _ask_where(message: Message):
-    await _ask_on(message.from_user.id)
-    await message.answer(ASK_TEXT, reply_markup=WHERE_KB)
+async def _ask_where(target, user_id: int):
+    """Спросить, где человек.
+
+    Номер человека передаём отдельно, а не берём из target: по кнопке
+    сюда приходит сообщение БОТА, и его from_user — это бот. Пометка
+    «ждём город» ставилась на бота, человек писал «Химки», а его никто
+    не слушал: обработчик города молча пропускал ход дальше.
+    """
+    await _ask_on(user_id)
+    await target.answer(ASK_TEXT, reply_markup=WHERE_KB)
 
 
 @router.message(F.text.regexp(r"^/start\s+weather"))
@@ -277,7 +288,7 @@ async def start_weather(message: Message):
     языка ему всё равно нужно.
     """
     if not await _send(message, message.from_user.id):
-        await _ask_where(message)
+        await _ask_where(message, message.from_user.id)
         raise SkipHandler
     # Погоду человек получил — меню ему не предлагаем.
     import personal
@@ -291,14 +302,14 @@ async def weather_command(message: Message):
         await _set_city(message, parts[1].strip())
         return
     if not await _send(message, message.from_user.id):
-        await _ask_where(message)
+        await _ask_where(message, message.from_user.id)
 
 
 @router.callback_query(F.data == "wx_again")
 async def again(call: CallbackQuery):
     await call.answer("Смотрю…")
     if not await _send(call.message, call.from_user.id):
-        await _ask_where(call.message)
+        await _ask_where(call.message, call.from_user.id)
 
 
 @router.callback_query(F.data == "wx_change")
@@ -313,9 +324,21 @@ async def change(call: CallbackQuery):
 async def got_location(message: Message):
     """Координаты с кнопки. Работают только в личке — так Telegram и задуман."""
     await _ask_off()
-    await _save_place(message.from_user.id,
-                      message.location.latitude, message.location.longitude)
-    await message.answer("Запомнила, где вы.", reply_markup=ReplyKeyboardRemove())
+    # Название города по точке. Раньше его не было вовсе: приславшему
+    # местоположение прогноз приходил безымянным, а новости по точке
+    # не поищешь — искать можно только по названию.
+    name = ""
+    try:
+        import citynews
+        lang = await database.get_user_language(message.from_user.id) or "ru"
+        name = await citynews.place_name(message.location.latitude,
+                                         message.location.longitude, lang)
+    except Exception as e:
+        logging.warning(f"Город по точке не определился: {e}")
+    await _save_place(message.from_user.id, message.location.latitude,
+                      message.location.longitude, name)
+    await message.answer(f"Запомнила: {name}." if name else "Запомнила, где вы.",
+                         reply_markup=ReplyKeyboardRemove())
     await _send(message, message.from_user.id)
 
 
