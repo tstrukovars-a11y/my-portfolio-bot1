@@ -83,9 +83,14 @@ COUNTRIES = {
         "marks": ("айзенкот", "нетаньяху", "кнессет", "правительств",
                   "премьер", "eisenkot", "netanyahu", "knesset",
                   "government", "prime minister", "coalition"),
+        # Times of Israel стоит впереди русскоязычного «Курсора» не из-за
+        # языка. У «Курсора» в ленте вперемешку новости и колонки — «Бен
+        # Каспит считает», «экс-адмирал объяснил», — а колонка это чужое
+        # мнение, и пересказывать его от имени канала нельзя. Перевести
+        # английскую новость дешевле, чем отличить новость от мнения.
         "feeds": (
-            ("Курсор", "https://cursorinfo.co.il/feed/"),
             ("The Times of Israel", "https://www.timesofisrael.com/feed/"),
+            ("Курсор", "https://cursorinfo.co.il/israel-news/feed/"),
             ("The Jerusalem Post",
              "https://www.jpost.com/rss/rssfeedsisraelnews.aspx"),
             ("Google Новости",
