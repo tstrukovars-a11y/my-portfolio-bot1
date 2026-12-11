@@ -43,6 +43,7 @@ router = Router()
 SCHEDULE = [
     ("08:00", "morning",  "Доброе утро. Вот что случилось вчера."),
     ("08:40", "results",  None),
+    ("09:00", "politics", None),
     ("09:30", "tennis",   None),
     ("11:00", "books",    None),
     ("13:00", "genetics", None),
@@ -63,7 +64,7 @@ SCHEDULE = [
 # Двигать одно утро было нельзя: итоги матчей в 08:40 оказались бы раньше
 # него и стали бы первым, что человек видит в субботу. Поэтому на час
 # уезжает весь утренний блок целиком, порядок внутри дня сохраняется.
-WEEKEND_LATER = {"morning": 60, "results": 60, "tennis": 60}
+WEEKEND_LATER = {"morning": 60, "results": 60, "politics": 60, "tennis": 60}
 
 
 # Своё время выхода, назначенное владелицей. Держим в памяти, а не
@@ -510,6 +511,7 @@ SECTION_TITLES = {
 SLOT_TITLES = {
     "morning": "☀️ Утро: новости и курсы",
     "results": "🎾 Итоги матчей",
+    "politics": "🏛 Политика за сутки",
     "tennis": "🎾 Расписание тенниса",
     "books": "📚 Деловая литература",
     # Генетик в сетке две, и путать их дорого: в 13:00 выходит разбор из
@@ -2211,6 +2213,31 @@ async def _publish_slot(bot: Bot, force: str = None, box: dict = None) -> str:
         await _mark_slot(slot)
         await _mirror(bot, chat, sent.message_id, "sport")
         return f"спортивный факт №{n + 1}"
+
+    if slot == "politics":
+        import politics
+        # Ленты обновляем прямо перед выпуском: политика живёт часами,
+        # и вчерашний обход к девяти утра уже не новость.
+        try:
+            await politics.refresh()
+        except Exception as e:
+            logging.warning(f"Политика: ленты не обновились: {e}")
+        text = await politics.post_text()
+        if not text:
+            # Слот всё равно отмечаем: иначе он весь день будет
+            # перебираться заново и забирать очередь у следующих.
+            await _mark_slot(slot)
+            return "политика: за сутки ничего не нашлось"
+        try:
+            sent = await bot.send_message(chat, text,
+                                          message_thread_id=thread,
+                                          disable_web_page_preview=True)
+        except Exception as e:
+            logging.error(f"Дайджест: политика не вышла: {e}")
+            return f"ошибка: {e}"
+        await _mark_slot(slot)
+        await _mirror(bot, chat, sent.message_id, "politics")
+        return "политика вышла"
 
     section = SLOT_SECTION.get(slot)
     if not section:
