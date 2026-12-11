@@ -218,7 +218,14 @@ def get_travel_main_menu(lang):
         [InlineKeyboardButton(text=back, callback_data="menu_sport")]
     ])
 
-def get_tennis_main_menu(lang):
+def get_tennis_main_menu(lang, tennis_subscribed=None):
+    """Меню тенниса.
+
+    tennis_subscribed — подписан ли человек на теннисные выпуски. Кнопка
+    подписки стоит здесь, а не только в общем «Что присылать лично»:
+    решение «хочу получать теннис» принимается там, где человек читает
+    про теннис, а не в списке из восьми тем, куда он не дойдёт.
+    """
     g = "🗺 Мой опыт и база" if lang == "ru" else "🗺 Experience & Clubs"
     l = "🏆 Турниры & Стримы" if lang == "ru" else "🏆 Live Tournaments"
     s = "🛍 Реферальный Pro-Shop" if lang == "ru" else "🛍 Referral Pro-Shop"
@@ -226,15 +233,22 @@ def get_tennis_main_menu(lang):
     w = "🎾 WTA: расписание и итоги" if lang == "ru" else "🎾 WTA: schedule & results"
     a = "🎾 ATP: расписание и итоги" if lang == "ru" else "🎾 ATP: schedule & results"
     b = "🔙 Назад" if lang == "ru" else "🔙 Back"
-    return InlineKeyboardMarkup(inline_keyboard=[
+    rows = [
         [InlineKeyboardButton(text=g, callback_data="tennis_geography")],
         [InlineKeyboardButton(text=l, callback_data="tennis_live_matches")],
         [InlineKeyboardButton(text=w, callback_data="tennis_wta")],
         [InlineKeyboardButton(text=a, callback_data="tennis_atp")],
         [InlineKeyboardButton(text=s, callback_data="tennis_shop_referral")],
         [InlineKeyboardButton(text=t, callback_data="tennis_premium_theory")],
-        [InlineKeyboardButton(text=b, callback_data="menu_sport")]
-    ])
+    ]
+    if tennis_subscribed is not None:
+        mark = "✅ Присылаю лично" if tennis_subscribed else "🔔 Присылать лично"
+        if lang != "ru":
+            mark = "✅ Sent to you" if tennis_subscribed else "🔔 Send to me"
+        rows.append([InlineKeyboardButton(text=mark,
+                                          callback_data="subs_tennis_here")])
+    rows.append([InlineKeyboardButton(text=b, callback_data="menu_sport")])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
 
 def get_horse_main_menu(lang):
     r = "🌾 Опыт верховой езды" if lang == "ru" else "🌾 Riding Experience"

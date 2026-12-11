@@ -58,14 +58,57 @@ async def open_travel_sub(call: CallbackQuery):
         caption_text = txt_source.get(user_lang, txt_source["en"])
         await call.message.edit_media(media=InputMediaPhoto(media=config.TRAVEL_BANNER, caption=caption_text, parse_mode="Markdown"), reply_markup=inline_kb.get_travel_back_button(user_lang, "sport_travel"))
     except TelegramBadRequest as e: logging.error(f"ОШИБКА БЛОКА 1: {e}")
+async def _tennis_subscribed(user_id: int):
+    """Подписан ли человек на теннисные выпуски. None — выяснить не вышло.
+
+    None, а не False: кнопка «🔔 Присылать лично» на подписанном
+    выглядит как потеря подписки, и человек нажмёт её ещё раз, то есть
+    отпишется, думая, что подписывается.
+    """
+    try:
+        import subs
+        picked = await subs.chosen(user_id)
+        parts = set(subs.GROUPS["tennis"]["parts"])
+        return bool(parts & picked)
+    except Exception as e:
+        logging.warning(f"Теннис: состояние подписки не выяснилось: {e}")
+        return None
+
+
 @router.callback_query(F.data == "sport_tennis")
 async def open_sport_tennis(call: CallbackQuery):
     await call.answer()
     try:
         user_lang = await database.get_user_language(call.from_user.id)
         caption_text = menu_texts.TENNIS_MAIN_TEXTS.get(user_lang, menu_texts.TENNIS_MAIN_TEXTS["en"])
-        await call.message.edit_media(media=InputMediaPhoto(media=config.TENNIS_BANNER, caption=caption_text, parse_mode="Markdown"), reply_markup=inline_kb.get_tennis_main_menu(user_lang))
+        on = await _tennis_subscribed(call.from_user.id)
+        await call.message.edit_media(media=InputMediaPhoto(media=config.TENNIS_BANNER, caption=caption_text, parse_mode="Markdown"), reply_markup=inline_kb.get_tennis_main_menu(user_lang, on))
     except TelegramBadRequest as e: logging.error(f"ОШИБКА БЛОКА 1: {e}")
+
+
+@router.callback_query(F.data == "subs_tennis_here")
+async def toggle_tennis_here(call: CallbackQuery):
+    """Подписка на теннис прямо из теннисного раздела.
+
+    Первое нажатие включает все четыре вида теннисных выпусков:
+    расписание, громкие события, итоги дня, чемпионы. Человек, который
+    нажал «присылать теннис», имел в виду теннис целиком; разбирать его
+    на части он придёт сам, если станет много.
+    """
+    import subs
+    parts = set(subs.GROUPS["tennis"]["parts"])
+    picked = await subs.chosen(call.from_user.id)
+    now_on = not bool(parts & picked)
+    picked = (picked | parts) if now_on else (picked - parts)
+    await subs.save(call.from_user.id, picked)
+    await call.answer("Буду присылать теннис лично"
+                      if now_on else "Больше не присылаю")
+    user_lang = await database.get_user_language(call.from_user.id)
+    try:
+        await call.message.edit_reply_markup(
+            reply_markup=inline_kb.get_tennis_main_menu(user_lang, now_on))
+    except TelegramBadRequest as e:
+        logging.info(f"Теннис: кнопка не перерисовалась: {e}")
 
 @router.callback_query(F.data.in_(["tennis_geography", "tennis_live_matches"]))
 async def open_tennis_sub(call: CallbackQuery):
