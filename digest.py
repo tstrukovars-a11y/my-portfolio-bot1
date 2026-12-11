@@ -2108,6 +2108,35 @@ async def _publish_slot(bot: Bot, force: str = None, box: dict = None) -> str:
         # публикаций, а утренний выпуск идёт своим путём.
         await _mirror(bot, chat, sent.message_id, "morning")
 
+        # Курсы и индексы картинкой — следом за выпуском. Столбики
+        # ▁▂▃ в тексте выглядели на каждом экране по-своему: в шрифте
+        # телефона половины этих знаков нет, система подставляет чужие,
+        # и у одного читателя выходил график, а у другого — белые
+        # кирпичи вразнобой. Картинка одинакова везде, и на ней видно
+        # подписанную шкалу, которой у столбиков быть не могло.
+        #
+        # Отдельным сообщением, а не подписью к выпуску: подпись к фото
+        # в телеграме обрезается на 1024 знаках, а утренний выпуск
+        # длиннее.
+        try:
+            import rates_card
+            picture = await rates_card.morning_card()
+        except Exception as e:
+            logging.warning(f"Дайджест: карточка курсов не собралась: {e}")
+            picture = b""
+        if picture:
+            await asyncio.sleep(3.2)
+            try:
+                from aiogram.types import BufferedInputFile
+                card_sent = await bot.send_photo(
+                    chat,
+                    BufferedInputFile(picture, filename="kursy.png"),
+                    message_thread_id=thread)
+                await _mirror(bot, chat, card_sent.message_id, "morning")
+            except Exception as e:
+                # Выпуск уже вышел: ронять утро из-за картинки нельзя.
+                logging.error(f"Дайджест: карточка курсов не отправилась: {e}")
+
         # «Что в мире» — отдельным постом по тем же причинам, что и
         # генетика: своя тема, свой читатель и своя клавиатура, которой
         # у блока внутри поста быть не может. Молчит, когда тем не

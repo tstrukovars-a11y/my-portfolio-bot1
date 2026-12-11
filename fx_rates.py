@@ -405,8 +405,7 @@ async def morning_block() -> str:
         digits = 2 if last >= 10 else 4
         lines.append(
             f"{meta['flag']} *{meta['ru']} {last:.{digits}f}*\n"
-            f"{arrow}{abs(day):.2f}% · {month:+.1f}%\n"
-            f"{sparkline(points)}")
+            f"{arrow}{abs(day):.2f}% · {month:+.1f}%")
 
     # «за доллар», «за сутки» и «за месяц» сказаны один раз в шапке, а не
     # шесть раз в строках. Дело не в краткости: строка на 53 знака при

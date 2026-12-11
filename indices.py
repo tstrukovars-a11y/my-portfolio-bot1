@@ -149,8 +149,7 @@ def morning_block(series: dict) -> str:
         day, month = moves(closes)
         lines.append(
             f"*{meta['ru']} {closes[-1]:,.0f}*".replace(",", " ")
-            + f"\n{arrow(day)}{abs(day):.2f}% · {month:+.1f}%\n"
-            + sparkline(closes))
+            + f"\n{arrow(day)}{abs(day):.2f}% · {month:+.1f}%")
     # Единицы названы один раз в шапке: длинная строка при увеличенном
     # шрифте переносится и уводит за собой график. То же в fx_rates.py.
     return ("📈 *Индексы*\n_сутки · месяц_\n\n" + "\n\n".join(lines)
