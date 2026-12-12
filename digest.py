@@ -815,9 +815,75 @@ async def _channel_username(bot: Bot, chat_id: int):
     return chat.username
 
 
+def _section_title(section: str) -> str:
+    """Название раздела по-русски.
+
+    Разделы справочников и слоты сетки лежат в разных словарях, а «politics»
+    есть только во втором. Из-за этого в предупреждении о сломанном дубле
+    светилось служебное слово — имя переменной вместо названия поста.
+    """
+    return (SECTION_TITLES.get(section)
+            or SLOT_TITLES.get(section)
+            or section)
+
+
+def _mirror_reason(error: str, thread: str) -> str:
+    """Почему дубль не прошёл и что с этим делать — словами.
+
+    Telegram отвечает кодом вроде TOPIC_CLOSED, и это всё, что было в
+    предупреждении. Код не говорит, ни что закрыто, ни где это открывают,
+    а совет под ним стоял один на все случаи: «задайте тему». При закрытом
+    общем потоке он ещё и неверный — тему не задать, её сначала надо
+    создать.
+    """
+    low = error.lower()
+    up = error.upper()
+
+    if "TOPIC_CLOSED" in up:
+        if thread:
+            return ("Тема в группе закрыта — в закрытую Telegram не даёт "
+                    "писать даже администратору.\n\n"
+                    "Откройте её (в теме → ⋯ → «Открыть тему») или выберите "
+                    "другую: напишите <code>/id</code> в ней.")
+        return ("Тема не задана, поэтому дубль уходит в общий поток группы — "
+                "а он закрыт.\n\n"
+                "Кнопка ниже заведёт тему сама и дошлёт в неё этот пост. "
+                "Или откройте общий поток, или напишите <code>/id</code> в "
+                "любой теме группы.")
+    if "TOPIC_DELETED" in up:
+        return ("Темы больше нет — её удалили. Напишите <code>/id</code> в "
+                "той, что осталась, или заведите новую кнопкой ниже.")
+    if "THREAD_NOT_FOUND" in up or "thread not found" in low:
+        return ("Такой темы в группе нет: номер устарел. Напишите "
+                "<code>/id</code> в нужной теме.")
+    if "CHAT_WRITE_FORBIDDEN" in up or "not enough rights" in low:
+        return ("У бота нет права писать в группу. Сделайте его там "
+                "администратором — или хотя бы разрешите отправку "
+                "сообщений.")
+    if "CHAT_ADMIN_REQUIRED" in up or "not a member" in low:
+        return ("Бота нет в группе или его права сняли. Добавьте его и "
+                "сделайте администратором.")
+    if "chat not found" in low:
+        return ("Группа не найдена: номер неверный или бота из неё убрали. "
+                "Напишите <code>/id</code> в группе заново.")
+    if "USER_IS_BLOCKED" in up or "blocked" in low:
+        return "Бота заблокировали в группе."
+    return ("Если тема не задана, задайте её: напишите <code>/id</code> в "
+            "нужной теме группы.")
+
+
+# Имя темы, которую бот заводит сам. Общее, а не по разделу: тема нужна
+# одна, чтобы канал не расползался по группе десятком веток.
+FORUM_TOPIC_NAME = "📣 Акцент"
+
+
 async def _mirror(bot: Bot, from_chat: int, message_id: int, section: str,
-                  markup: InlineKeyboardMarkup = None):
+                  markup: InlineKeyboardMarkup = None, complain: bool = True):
     """Дублирует свежий пост в группу, если она задана.
+
+    Отвечает причиной: "" — дошло, иначе ответ Telegram. Нужно для
+    ручной досылки: о повторной поломке предупреждение молчит (оно
+    приходит раз на ошибку), и человек у кнопки остался бы без ответа.
 
     Раньше дубль был пересылкой — ради подписи канала, по которой
     участники группы в него переходят. Но пересылка не переносит кнопки:
@@ -832,7 +898,7 @@ async def _mirror(bot: Bot, from_chat: int, message_id: int, section: str,
     """
     target = await database.get_setting(MIRROR_KEY)
     if not target:
-        return
+        return "группа для дубля не задана"
     thread = await _mirror_thread(section)
 
     # Кнопку клуба в самой группе не показываем: она ведёт туда же, где
@@ -861,20 +927,32 @@ async def _mirror(bot: Bot, from_chat: int, message_id: int, section: str,
         # сломанная тема будет писать по сообщению на каждую публикацию.
         try:
             mark = f"mirror_fail_{section}"
-            if await database.get_setting(mark) != str(e)[:60]:
+            if complain and await database.get_setting(mark) != str(e)[:60]:
                 await database.set_setting(mark, str(e)[:60])
-                where = SECTION_TITLES.get(section, section)
+
+                # Кнопки несут номер поста: иначе дослать его можно только
+                # командой, а для неё надо идти в канал за номером из ссылки.
+                rows = []
+                if not thread:
+                    rows.append([InlineKeyboardButton(
+                        text="📂 Завести тему и дослать",
+                        callback_data=f"mirrornew_{section}_{message_id}")])
+                rows.append([InlineKeyboardButton(
+                    text="📤 Дослать ещё раз",
+                    callback_data=f"mirroragain_{section}_{message_id}")])
+
                 await bot.send_message(
                     config.ADMIN_ID,
                     f"⚠️ <b>Дубль не дошёл до группы</b>\n\n"
-                    f"Раздел: {html.escape(where)}\n"
-                    f"Тема: {html.escape(str(thread) or 'общий поток')}\n"
-                    f"<code>{html.escape(str(e)[:200])}</code>\n\n"
-                    f"<i>В канале пост вышел — не дошла только копия. "
-                    f"Если тема не задана, задайте её: напишите "
-                    f"<code>/id</code> в нужной теме группы.</i>")
+                    f"{html.escape(_section_title(section))}, "
+                    f"{'тема ' + html.escape(str(thread)) if thread else 'общий поток'}\n\n"
+                    f"{_mirror_reason(str(e), thread)}\n\n"
+                    f"<i>В канале пост вышел — не дошла только копия.</i>\n"
+                    f"<code>{html.escape(str(e)[:200])}</code>",
+                    reply_markup=InlineKeyboardMarkup(inline_keyboard=rows))
         except Exception:
             pass
+        return str(e)
     else:
         # Получилось — забываем прошлую жалобу, чтобы следующая поломка
         # не показалась повтором и не промолчала.
@@ -882,6 +960,7 @@ async def _mirror(bot: Bot, from_chat: int, message_id: int, section: str,
             await database.set_setting(f"mirror_fail_{section}", "")
         except Exception:
             pass
+        return ""
 
 
 async def _ad_block() -> str:
@@ -2648,12 +2727,112 @@ async def remirror(message: Message, bot: Bot):
         return
 
     thread = await _mirror_thread(section)
-    await _mirror(bot, chat, int(parts[1]), section)
+    failed = await _mirror(bot, chat, int(parts[1]), section, complain=False)
+    if failed:
+        await message.answer(
+            f"⚠️ Пост {parts[1]} в группу не ушёл.\n\n"
+            f"{_mirror_reason(failed, thread)}\n\n"
+            f"<code>{html.escape(failed[:200])}</code>")
+        return
     await message.answer(
         f"📤 Отправила пост {parts[1]} в "
-        f"{SECTION_TITLES.get(section, section)} → "
-        f"тема {thread or 'общий поток'}.\n\n"
-        f"<i>Если не дошло — придёт отдельное сообщение с причиной.</i>")
+        f"{_section_title(section)} → "
+        f"тема {thread or 'общий поток'}.")
+
+
+@router.callback_query(F.data.startswith("mirroragain_"))
+async def mirror_again(call: CallbackQuery, bot: Bot):
+    """Дослать тот же пост после починки — кнопкой, без поиска номера"""
+    if not config.is_admin(call.from_user.id):
+        await call.answer()
+        return
+    try:
+        _, section, message_id = call.data.split("_", 2)
+        message_id = int(message_id)
+    except ValueError:
+        await call.answer()
+        return
+
+    chat, _ = await _target()
+    if not chat:
+        await call.answer("Канал не задан", show_alert=True)
+        return
+
+    thread = await _mirror_thread(section)
+    failed = await _mirror(bot, chat, message_id, section, complain=False)
+    if failed:
+        await call.message.answer(
+            f"⚠️ Всё ещё не уходит.\n\n{_mirror_reason(failed, thread)}\n\n"
+            f"<code>{html.escape(failed[:200])}</code>")
+        await call.answer("Не прошло")
+        return
+
+    await call.message.edit_text(
+        f"✅ Пост дошёл до группы: {_section_title(section)} → "
+        f"тема {thread or 'общий поток'}.")
+    await call.answer("Готово")
+
+
+@router.callback_query(F.data.startswith("mirrornew_"))
+async def mirror_new_topic(call: CallbackQuery, bot: Bot):
+    """Завести тему в группе и дослать в неё пост.
+
+    Закрытый общий поток — тупик: тему в нём не задать командой
+    «/id», потому что писать туда нельзя вообще. Руками это пять
+    шагов в настройках группы, и каждый следующий пост до тех пор
+    теряет копию. Боту, если он администратор с правом на темы,
+    хватает одного вызова.
+
+    Тема одна на все разделы: канал не должен расползаться по группе
+    десятком веток. У кого раздел уже привязан к своей теме, тот
+    этого даже не заметит — своя настройка перевешивает общую.
+    """
+    if not config.is_admin(call.from_user.id):
+        await call.answer()
+        return
+    try:
+        _, section, message_id = call.data.split("_", 2)
+        message_id = int(message_id)
+    except ValueError:
+        await call.answer()
+        return
+
+    target = await database.get_setting(MIRROR_KEY)
+    chat, _ = await _target()
+    if not target or not chat:
+        await call.answer("Группа или канал не заданы", show_alert=True)
+        return
+
+    try:
+        topic = await bot.create_forum_topic(chat_id=int(target),
+                                             name=FORUM_TOPIC_NAME)
+    except Exception as e:
+        await call.message.answer(
+            f"⚠️ Тему завести не вышло.\n\n"
+            f"Боту нужно быть администратором группы с правом «Управление "
+            f"темами». Либо группа вообще без тем — тогда дело не в теме, "
+            f"а в правах на отправку сообщений.\n\n"
+            f"<code>{html.escape(str(e)[:200])}</code>")
+        await call.answer("Не вышло")
+        return
+
+    thread = str(topic.message_thread_id)
+    await database.set_setting(MIRROR_THREAD_KEY, thread)
+
+    failed = await _mirror(bot, chat, message_id, section, complain=False)
+    if failed:
+        await call.message.answer(
+            f"📂 Тема «{FORUM_TOPIC_NAME}» создана (<code>{thread}</code>), "
+            f"но пост в неё не ушёл.\n\n{_mirror_reason(failed, thread)}\n\n"
+            f"<code>{html.escape(failed[:200])}</code>")
+        await call.answer("Тема есть, пост нет")
+        return
+
+    await call.message.edit_text(
+        f"✅ Тема «{FORUM_TOPIC_NAME}» создана, пост в ней.\n\n"
+        f"Туда теперь идут все разделы, у которых нет своей темы. "
+        f"Поменять — напишите <code>/id</code> в нужной.")
+    await call.answer("Готово")
 
 
 @router.message(F.text.startswith("/digest"))

@@ -55,10 +55,56 @@ def test_the_scheduler_also_records_the_place():
 
 def test_a_failed_mirror_is_reported_to_the_owner():
     source = open("digest.py", encoding="utf-8").read()
-    body = source[source.index("async def _mirror("):]
+    # От разбора причины, а не от самой отправки: совет живёт в
+    # _mirror_reason, и проверять надо то, что доходит до человека.
+    body = source[source.index("def _mirror_reason("):]
     body = body[:body.index("async def _ad_block")]
     assert "config.ADMIN_ID" in body, "о непрошедшем дубле знают только логи"
     assert "/id" in body, "не сказано, чем чинить"
+
+
+def test_the_reason_is_in_russian_not_a_telegram_code():
+    """«TOPIC_CLOSED» не говорит ни что закрыто, ни где это открывают."""
+    import digest
+    closed = digest._mirror_reason(
+        "Telegram server says - Bad Request: TOPIC_CLOSED", "")
+    assert "закрыт" in closed
+    assert "общий поток" in closed, "не сказано, куда именно ушёл дубль"
+
+    with_thread = digest._mirror_reason("Bad Request: TOPIC_CLOSED", "17")
+    assert "Откройте" in with_thread
+    assert "общий поток" not in with_thread, \
+        "тема задана, а совет про общий поток"
+
+    rights = digest._mirror_reason(
+        "Bad Request: not enough rights to send text messages", "17")
+    assert "прав" in rights and "/id" not in rights, \
+        "дело в правах, а совет про тему"
+
+    # Незнакомую ошибку не выдумываем — остаётся общий совет.
+    assert "/id" in digest._mirror_reason("Internal Server Error", "")
+
+
+def test_the_broken_topic_has_a_way_out_by_one_button():
+    """Закрытый общий поток — тупик: тему в нём не задать командой."""
+    source = open("digest.py", encoding="utf-8").read()
+    assert "create_forum_topic" in source, "выход из тупика только руками"
+    assert "mirrornew_" in source and "mirroragain_" in source
+
+
+def test_a_manual_resend_says_what_happened():
+    """Предупреждение приходит раз на ошибку, и повтор молчал бы."""
+    import inspect, digest
+    assert "complain" in inspect.signature(digest._mirror).parameters
+    body = inspect.getsource(digest.remirror)
+    assert "complain=False" in body and "_mirror_reason" in body
+
+
+def test_the_section_is_named_in_russian():
+    """В предупреждении светилось служебное «politics»."""
+    import digest
+    assert digest._section_title("politics") == digest.SLOT_TITLES["politics"]
+    assert digest._section_title("art") == digest.SECTION_TITLES["art"]
 
 
 def test_the_complaint_is_not_repeated_for_every_post():
