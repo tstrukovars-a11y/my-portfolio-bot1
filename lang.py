@@ -26,6 +26,7 @@ import json
 import logging
 import os
 import random
+import re
 
 from aiogram import Router, F
 from aiogram.types import (Message, CallbackQuery, InlineKeyboardMarkup,
@@ -436,7 +437,7 @@ def _topics_kb(code: str, at_level: int = 0, paid: bool = True) -> InlineKeyboar
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
-@router.message(F.text.regexp(r"^/(язык|lang)"))
+@router.message(F.text.regexp(r"^/(язык|lang)\b"))
 async def lang_command(message: Message):
     await message.answer(
         "🎧 <b>Язык на слух</b>\n\nВыберите язык. Дальше русского не будет: "
@@ -444,6 +445,32 @@ async def lang_command(message: Message):
         "расслышать и ответить хоть как-то: в кафе и по телефону текста "
         "нет, а переводчик не поможет.",
         reply_markup=_langs_kb())
+
+
+@router.message(F.text.regexp(r"^/start\s+lang(?:_(\w+))?\s*$"))
+async def start_lang(message: Message):
+    """Пришёл из канала, из-под поста про поездку.
+
+    Если в ссылке назван язык — открываем сразу его темы: человек
+    нажал под постом про Францию, и предлагать ему выбор из трёх
+    значит задать вопрос, на который он уже ответил. Языка в ссылке
+    нет — обычный выбор.
+
+    Роутер стоит раньше общего /start, поэтому приветствие сюда не
+    вмешивается; но язык интерфейса человеку всё равно нужен, если он
+    здесь впервые.
+    """
+    code = (re.match(r"^/start\s+lang(?:_(\w+))?", message.text or "")
+            .group(1) or "")
+    if code in content():
+        await _topics(message, message.from_user.id, code)
+    else:
+        await lang_command(message)
+    try:
+        import personal
+        await personal.ensure_language(message.from_user)
+    except Exception as e:
+        logging.warning(f"Язык интерфейса после перехода не задан: {e}")
 
 
 # Карточка написана не для владелицы, а для того, кому её перешлют:
