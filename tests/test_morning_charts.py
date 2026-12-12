@@ -164,3 +164,84 @@ def test_направление_красит_строку():
     assert rates_card._tone(2.5) == rates_card.UP
     assert rates_card._tone(-2.5) == rates_card.DOWN
     assert rates_card._tone(0.0) == rates_card.FLAT
+
+
+# --- картинка и выпуск — одно сообщение -------------------------------
+#
+# Сначала картинка уходила следом за текстом, отдельным постом. В ленте
+# это два поста с одним временем: второй читается как повтор, кнопки у
+# него нет, а уведомление телеграм склеивает в одно. Теперь картинка
+# сверху, выпуск — подписью под ней.
+
+def morning_body() -> str:
+    import digest
+    source = inspect.getsource(digest._publish_slot)
+    start = source.index("# Курсы и индексы картинкой")
+    return source[start:source.index("# «Что в мире»")]
+
+
+def test_выпуск_уходит_подписью_под_картинкой():
+    body = morning_body()
+    assert "caption=head" in body, "картинка снова идёт без текста"
+    assert "send_photo" in body and body.count("send_photo") == 1
+
+
+def test_кнопка_стоит_под_концом_поста():
+    """Подпись обрезана 1024 знаками; когда остаток уходит вторым
+    сообщением, кнопка должна переехать к нему."""
+    body = morning_body()
+    assert "reply_markup=None if rest else keyboard" in body
+    assert body.index("if rest:") < body.index("return out")
+
+
+def test_без_картинки_утро_всё_равно_выходит():
+    """Картинка — украшение, выпуск — нет."""
+    body = morning_body()
+    assert "_out(text, b\"\")" in body, "нет запасного пути текстом"
+    assert body.count("return f\"ошибка: {e") >= 1
+
+
+def test_цифры_в_подписи_не_повторяют_картинку():
+    """На картинке они крупнее и с графиком, а в подписи всего 1024
+    знака — тратить их на повтор нельзя."""
+    body = morning_body()
+    assert '"\\n\\n".join(parts) if picture else text' in body
+
+
+def test_в_личку_цифры_уходят_текстом():
+    """Картинки там нет, и без текста человек остался бы без курсов."""
+    import digest
+    source = inspect.getsource(digest._publish_slot)
+    assert 'text = "\\n\\n".join(parts + money)' in source
+    assert source.index("text = ") < source.index('subs.deliver(bot, "morning"')
+
+
+def test_дубль_в_группу_доносит_обе_части():
+    body = morning_body()
+    assert "for message in posted:" in body
+
+
+# --- разрез подписи ----------------------------------------------------
+
+def test_короткий_выпуск_не_режется():
+    import digest
+    assert digest._split_by_paragraph("раз\n\nдва") == ("раз\n\nдва", "")
+
+
+def test_длинный_режется_по_границе_абзаца():
+    """Разрыв посреди абзаца оставляет незакрытую звёздочку, и телеграм
+    отказывает всему сообщению — то есть утро пропадает целиком."""
+    import digest
+    para = "*жирный абзац про курс и про то, что вчера случилось*"
+    text = "\n\n".join([para] * 40)
+    head, tail = digest._split_by_paragraph(text)
+    assert len(head) <= digest.MAX_CAPTION
+    assert head.count("*") % 2 == 0, "звёздочка осталась незакрытой"
+    assert tail.startswith("*") and head + "\n\n" + tail == text
+
+
+def test_абзац_длиннее_подписи_режется_как_раньше():
+    import digest
+    text = "слово " * 400
+    head, tail = digest._split_by_paragraph(text)
+    assert len(head) <= digest.MAX_CAPTION and tail

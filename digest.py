@@ -675,6 +675,23 @@ def _split_caption(caption: str) -> tuple[str, str]:
     return caption[:cut].rstrip(), caption[cut:].strip()
 
 
+def _split_by_paragraph(caption: str) -> tuple[str, str]:
+    """То же, но по границе абзаца.
+
+    Утренний выпуск размечен Markdown'ом, и разрыв посреди абзаца
+    оставляет незакрытую звёздочку или скобку ссылки. Telegram на это
+    отвечает отказом всему сообщению — то есть пропавшим утром, а не
+    кривой строкой. По пустой строке так не выходит: разметка каждого
+    абзаца закрыта внутри него.
+    """
+    if len(caption) <= MAX_CAPTION:
+        return caption, ""
+    cut = caption[:MAX_CAPTION].rfind("\n\n")
+    if cut < MAX_CAPTION // 3:      # абзац сам длиннее подписи
+        return _split_caption(caption)
+    return caption[:cut].rstrip(), caption[cut:].strip()
+
+
 async def _send(bot: Bot, chat: int, thread, caption: str, photo, video, markup):
     """Отправляет пост и возвращает сообщение, к которому привязана публикация.
 
@@ -2125,11 +2142,17 @@ async def _publish_slot(bot: Bot, force: str = None, box: dict = None) -> str:
             logging.warning(f"Дайджест: обзор генетики не собрался: {e}")
             genetics = ""
 
+        # Курсы и индексы держим отдельно от остального текста: в канал
+        # они уходят картинкой, и повторять те же цифры подписью значит
+        # занять ими место, которого в подписи всего 1024 знака. А в
+        # личную рассылку картинка не идёт — там текст остаётся
+        # единственным носителем цифр, и выбрасывать его нельзя.
+        money = []
         try:
             import fx_rates
             rates = await fx_rates.morning_block()
             if rates:
-                parts.append(rates)
+                money.append(rates)
         except Exception as e:
             logging.warning(f"Дайджест: курсы к утру не подоспели: {e}")
 
@@ -2139,7 +2162,7 @@ async def _publish_slot(bot: Bot, force: str = None, box: dict = None) -> str:
             import indices
             board = indices.morning_block(await indices.fetch_series())
             if board:
-                parts.append(board)
+                money.append(board)
         except Exception as e:
             logging.warning(f"Дайджест: индексы не подоспели: {e}")
 
@@ -2156,7 +2179,9 @@ async def _publish_slot(bot: Bot, force: str = None, box: dict = None) -> str:
                 await tree.save_tree(fresh, "live", "e")
         except Exception as e:
             logging.warning(f"Разбор экономики не собрался: {e}")
-        text = "\n\n".join(parts)
+        # В личку уходит весь текст, цифрами включительно: картинки там
+        # нет, и без них человек остался бы без курсов вовсе.
+        text = "\n\n".join(parts + money)
         # Тем, кто подписался лично: утренний блок и генетика отдельно —
         # человек выбирал их по отдельности, и слать одно вместо другого
         # значит не услышать его выбор.
@@ -2168,53 +2193,78 @@ async def _publish_slot(bot: Bot, force: str = None, box: dict = None) -> str:
         except Exception as e:
             logging.warning(f"Личная рассылка утра не прошла: {e}")
 
-        rows = [row for row in (await _weather_row(), await _eco_row(),
-                                await _club_row("morning", bot)) if row]
-        try:
-            sent = await bot.send_message(
-                chat, text[:MAX_MESSAGE],
-                message_thread_id=thread,
-                parse_mode="Markdown",
-                disable_web_page_preview=True,
-                reply_markup=(InlineKeyboardMarkup(inline_keyboard=rows)
-                              if rows else None))
-        except Exception as e:
-            logging.error(f"Дайджест: утренний выпуск не вышел: {e}")
-            return f"ошибка: {e}"
-        await _mark_slot(slot)
-        # Новости и курсы — самое полезное из всего, что выходит за день,
-        # и до группы они не доходили: дубль звали только из раздельных
-        # публикаций, а утренний выпуск идёт своим путём.
-        await _mirror(bot, chat, sent.message_id, "morning")
-
-        # Курсы и индексы картинкой — следом за выпуском. Столбики
-        # ▁▂▃ в тексте выглядели на каждом экране по-своему: в шрифте
-        # телефона половины этих знаков нет, система подставляет чужие,
-        # и у одного читателя выходил график, а у другого — белые
-        # кирпичи вразнобой. Картинка одинакова везде, и на ней видно
-        # подписанную шкалу, которой у столбиков быть не могло.
-        #
-        # Отдельным сообщением, а не подписью к выпуску: подпись к фото
-        # в телеграме обрезается на 1024 знаках, а утренний выпуск
-        # длиннее.
+        # Курсы и индексы картинкой. Столбики ▁▂▃ в тексте выглядели на
+        # каждом экране по-своему: в шрифте телефона половины этих знаков
+        # нет, система подставляет чужие, и у одного читателя выходил
+        # график, а у другого — белые кирпичи вразнобой. Картинка
+        # одинакова везде, и на ней видно подписанную шкалу, которой у
+        # столбиков быть не могло.
         try:
             import rates_card
             picture = await rates_card.morning_card()
         except Exception as e:
             logging.warning(f"Дайджест: карточка курсов не собралась: {e}")
             picture = b""
-        if picture:
-            await asyncio.sleep(3.2)
+
+        rows = [row for row in (await _weather_row(), await _eco_row(),
+                                await _club_row("morning", bot)) if row]
+        keyboard = InlineKeyboardMarkup(inline_keyboard=rows) if rows else None
+
+        async def _out(body: str, pic: bytes) -> list:
+            """Выпуск в канал. Возвращает ушедшие сообщения.
+
+            Картинка и текст — одно сообщение, а не два: читатель
+            листает ленту, и подпись под картинкой он увидит, а
+            следующий пост с тем же временем прочтёт как повтор.
+            Кнопки тоже одни, и висят они там же, где текст.
+
+            Подпись в телеграме обрезана 1024 знаками. Когда выпуск
+            длиннее, остаток идёт вторым сообщением, и клавиатура
+            переезжает к нему: кнопка должна стоять под концом поста,
+            а не под его серединой.
+            """
+            if not pic:
+                return [await bot.send_message(
+                    chat, body[:MAX_MESSAGE], message_thread_id=thread,
+                    parse_mode="Markdown", disable_web_page_preview=True,
+                    reply_markup=keyboard)]
+
+            from aiogram.types import BufferedInputFile
+            head, rest = _split_by_paragraph(body)
+            out = [await bot.send_photo(
+                chat, BufferedInputFile(pic, filename="kursy.png"),
+                caption=head, parse_mode="Markdown",
+                message_thread_id=thread,
+                reply_markup=None if rest else keyboard)]
+            if rest:
+                out.append(await bot.send_message(
+                    chat, rest[:MAX_MESSAGE], message_thread_id=thread,
+                    parse_mode="Markdown", disable_web_page_preview=True,
+                    reply_markup=keyboard))
+            return out
+
+        # Цифры в подписи не повторяем: они на картинке, крупнее и с
+        # графиком. Если картинки нет — текст выходит как раньше, со
+        # всеми цифрами: без неё и без них утро осталось бы без курсов.
+        try:
+            posted = await _out("\n\n".join(parts) if picture else text, picture)
+        except Exception as e:
+            logging.error(f"Дайджест: утренний выпуск не вышел: {e}")
+            if not picture:
+                return f"ошибка: {e}"
+            # Картинка не прошла — отказываться от утра из-за неё нельзя.
             try:
-                from aiogram.types import BufferedInputFile
-                card_sent = await bot.send_photo(
-                    chat,
-                    BufferedInputFile(picture, filename="kursy.png"),
-                    message_thread_id=thread)
-                await _mirror(bot, chat, card_sent.message_id, "morning")
-            except Exception as e:
-                # Выпуск уже вышел: ронять утро из-за картинки нельзя.
-                logging.error(f"Дайджест: карточка курсов не отправилась: {e}")
+                posted = await _out(text, b"")
+            except Exception as e2:
+                logging.error(f"Дайджест: утро не вышло и текстом: {e2}")
+                return f"ошибка: {e2}"
+        sent = posted[0]
+        await _mark_slot(slot)
+        # Новости и курсы — самое полезное из всего, что выходит за день,
+        # и до группы они не доходили: дубль звали только из раздельных
+        # публикаций, а утренний выпуск идёт своим путём.
+        for message in posted:
+            await _mirror(bot, chat, message.message_id, "morning")
 
         # «Что в мире» — отдельным постом по тем же причинам, что и
         # генетика: своя тема, свой читатель и своя клавиатура, которой
