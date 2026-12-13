@@ -77,8 +77,11 @@ def test_weekend_keeps_the_order_of_the_day():
 
 
 def test_afternoon_stays_where_it_was():
+    """На час уезжает только утренний блок. Медицина теперь в нём —
+    она идёт сразу за политикой, — а дневные слоты стоят где стояли."""
     saturday = datetime(2026, 9, 5)
-    assert digest._slot_at("13:00", "genetics", saturday) == (13, 0)
+    assert digest._slot_at("14:30", "puzzle", saturday) == (14, 30)
+    assert digest._slot_at("09:30", "genetics", saturday) == (10, 30)
 
 
 # --- фраза дня --------------------------------------------------------

@@ -61,8 +61,8 @@ def done_before(settings, hhmm: str):
 
 
 def test_раздел_на_паузе_не_выходит_сам(settings, monkeypatch):
-    clock(monkeypatch, 13, 10)                 # время генетики — 13:00
-    done_before(settings, "13:00")
+    clock(monkeypatch, 9, 40)                  # время медицины — 09:30
+    done_before(settings, "09:30")
     assert run(digest._due_slot())[0] == "genetics"
 
     run(digest.set_paused({"genetics"}))
