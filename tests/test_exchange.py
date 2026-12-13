@@ -318,3 +318,55 @@ def test_log_keeps_only_the_last_records(settings):
     kept = run(exchange.log())
     assert len(kept) == exchange.LOG_MAX
     assert kept[-1]["name"] == str(exchange.LOG_MAX + 19), "выбросили свежие"
+
+
+# ─── когда источник курсов молчит ────────────────────────────────────
+
+import fx_rates
+
+@pytest.mark.asyncio
+async def test_пропавшую_валюту_берём_у_запасного_источника(monkeypatch, tmp_path):
+    """13 декабря утренняя картинка вышла с одним рублём: поставщик
+    курсов не ответил, и евро с шекелем молча исчезли. Пустое место
+    читается как «про них нечего сказать», а это был сбой связи."""
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    fx_rates._cache.update(at=None, series={})
+
+    async def no_ecb(client, start):
+        return {}
+
+    async def cbr(client, start, end):
+        return {"RUB": [("2026-12-11", 82.7), ("2026-12-12", 82.8)]}
+
+    async def backup(client, start, end):
+        return {"EUR": [("2026-12-11", 0.92), ("2026-12-12", 0.93)],
+                "ILS": [("2026-12-11", 3.31), ("2026-12-12", 3.32)]}
+
+    monkeypatch.setattr(fx_rates, "_fetch_ecb", no_ecb)
+    monkeypatch.setattr(fx_rates, "_fetch_cbr", cbr)
+    monkeypatch.setattr(fx_rates, "_fetch_backup", backup)
+
+    series = await fx_rates.fetch_series()
+    assert set(series) == {"EUR", "ILS", "RUB"}, "в картинку войдут все три"
+
+
+@pytest.mark.asyncio
+async def test_когда_молчат_все_берём_вчерашнее(monkeypatch, tmp_path):
+    """Вчерашний курс ближе к правде, чем пустое место."""
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    fx_rates._write_disk_cache({
+        "EUR": [("2026-12-10", 0.92), ("2026-12-11", 0.924)],
+        "ILS": [("2026-12-10", 3.31), ("2026-12-11", 3.32)],
+        "RUB": [("2026-12-10", 82.7), ("2026-12-11", 82.77)]})
+    fx_rates._cache.update(at=None, series={})
+
+    async def silence(*args, **kwargs):
+        return {}
+
+    monkeypatch.setattr(fx_rates, "_fetch_ecb", silence)
+    monkeypatch.setattr(fx_rates, "_fetch_cbr", silence)
+    monkeypatch.setattr(fx_rates, "_fetch_backup", silence)
+
+    series = await fx_rates.fetch_series()
+    assert set(series) == {"EUR", "ILS", "RUB"}
+    assert series["ILS"][-1][1] == 3.32

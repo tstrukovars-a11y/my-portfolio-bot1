@@ -6,3 +6,4 @@ __pycache__/
 venv/
 .venv/
 data/audio/_sample/
+data/fx_last.json

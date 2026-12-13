@@ -3,7 +3,10 @@
 # Источников два, и это вынужденно: ЕЦБ перестал публиковать рубль, поэтому
 # евро и шекель берутся у него, а рубль — у Банка России. Оба открытые и без
 # ключей. Доллар здесь база, его курс к самому себе равен единице.
+import asyncio
+import json
 import logging
+import os
 import re
 from datetime import date, timedelta
 
@@ -26,6 +29,8 @@ CACHE_TTL_SECONDS = 3600      # курсы обновляются раз в де
 ECB_URL = "https://api.frankfurter.app/{start}..?from=USD&to=EUR,ILS"
 CBR_URL = ("https://www.cbr.ru/scripts/XML_dynamic.asp"
            "?date_req1={start}&date_req2={end}&VAL_NM_RQ=R01235")
+BACKUP_URL = ("https://api.fxratesapi.com/timeseries"
+              "?start_date={start}&end_date={end}&base=USD&currencies=EUR,ILS")
 
 CURRENCIES = {
     "EUR": {"flag": "🇪🇺", "ru": "Евро", "en": "Euro"},
@@ -47,13 +52,24 @@ _cache = {"at": None, "series": {}}
 # =====================================================================
 
 async def _fetch_ecb(client: httpx.AsyncClient, start: str) -> dict:
-    """{валюта: [(дата, курс), …]} по данным ЕЦБ — евро и шекель"""
-    try:
-        response = await client.get(ECB_URL.format(start=start), timeout=20)
-        response.raise_for_status()
-        rates = response.json().get("rates", {})
-    except Exception as e:
-        logging.warning(f"ЕЦБ не отдал курсы: {e}")
+    """{валюта: [(дата, курс), …]} по данным ЕЦБ — евро и шекель
+
+    Две попытки. Источник падает редко, но когда падает — тихо: пост
+    выходит без евро и шекеля, и со стороны это читается как «сегодня
+    про них нечего сказать», а не как сбой.
+    """
+    rates = {}
+    for attempt in (1, 2):
+        try:
+            response = await client.get(ECB_URL.format(start=start), timeout=20)
+            response.raise_for_status()
+            rates = response.json().get("rates", {})
+            break
+        except Exception as e:
+            logging.warning(f"ЕЦБ не отдал курсы (попытка {attempt}): {e!r}")
+            if attempt == 1:
+                await asyncio.sleep(3)
+    if not rates:
         return {}
 
     series = {"EUR": [], "ILS": []}
@@ -89,8 +105,63 @@ async def _fetch_cbr(client: httpx.AsyncClient, start: date, end: date) -> dict:
     return {"RUB": sorted(points)} if points else {}
 
 
+async def _fetch_backup(client: httpx.AsyncClient, start: str, end: str) -> dict:
+    """Запасной источник рядов по евро и шекелю.
+
+    Банк России не годится: шекеля у него в котировках нет вовсе, а
+    считать его кросс-курсом не из чего. Поэтому второй источник —
+    другой поставщик тех же данных.
+    """
+    try:
+        response = await client.get(BACKUP_URL.format(start=start, end=end),
+                                    timeout=20)
+        response.raise_for_status()
+        rates = response.json().get("rates", {})
+    except Exception as e:
+        logging.warning(f"Запасной источник курсов молчит: {e!r}")
+        return {}
+
+    series = {"EUR": [], "ILS": []}
+    for stamp in sorted(rates):
+        day = stamp[:10]
+        for code in series:
+            value = rates[stamp].get(code)
+            if value is not None:
+                series[code].append((day, float(value)))
+    return {k: v for k, v in series.items() if len(v) >= 2}
+
+
+def _disk_cache_path() -> str:
+    return os.path.join(os.getenv("DATA_DIR", "data"), "fx_last.json")
+
+
+def _read_disk_cache() -> dict:
+    try:
+        with open(_disk_cache_path(), encoding="utf-8") as f:
+            saved = json.load(f)
+        return {code: [(d, float(v)) for d, v in points]
+                for code, points in saved.items() if points}
+    except Exception:
+        return {}
+
+
+def _write_disk_cache(series: dict) -> None:
+    try:
+        path = _disk_cache_path()
+        os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(series, f)
+    except Exception as e:
+        logging.warning(f"Не сохранила курсы на диск: {e!r}")
+
+
 async def fetch_series() -> dict:
-    """Ряды за месяц по всем валютам. Кэш на час — курс меняется раз в сутки."""
+    """Ряды за месяц по всем валютам. Кэш на час — курс меняется раз в сутки.
+
+    Валюта, которую не отдал ни один источник, берётся из последнего
+    удачного запроса: вчерашний курс ближе к правде, чем пустое место.
+    Пустое место читается как «новостей нет», а это сбой связи.
+    """
     today = date.today()
     if _cache["at"] == today and _cache["series"]:
         return _cache["series"]
@@ -100,9 +171,26 @@ async def fetch_series() -> dict:
         series = await _fetch_ecb(client, start.isoformat())
         series.update(await _fetch_cbr(client, start, today))
 
+        missing = [code for code in ("EUR", "ILS") if not series.get(code)]
+        if missing:
+            logging.warning(f"Основной источник молчит про {missing}, "
+                            "иду к запасному")
+            backup = await _fetch_backup(client, start.isoformat(),
+                                         today.isoformat())
+            for code in missing:
+                if backup.get(code):
+                    series[code] = backup[code]
+
+    stale = _read_disk_cache()
+    for code in CURRENCIES:
+        if not series.get(code) and stale.get(code):
+            logging.warning(f"{code} беру из сохранённого: источники молчат")
+            series[code] = stale[code]
+
     if series:
         _cache.update(at=today, series=series)
-    return series or _cache["series"]
+        _write_disk_cache(series)
+    return series or stale
 
 
 # =====================================================================
