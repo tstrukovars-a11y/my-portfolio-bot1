@@ -72,6 +72,18 @@ async def card(user_id: int) -> tuple:
         pass
 
     try:
+        import markers
+        picked = await markers.marks(user_id)
+        count = len(picked["words"]) + len(picked["topics"])
+        lines.append(f"⭐ Личная подборка: {count} мет"
+                     + ("ка" if count % 10 == 1 and count % 100 != 11
+                        else "ки" if count % 10 in (2, 3, 4)
+                        and count % 100 not in (12, 13, 14) else "ок")
+                     if count else "⭐ Личная подборка: не настроена")
+    except Exception:
+        pass
+
+    try:
         waiting = await database.my_alerts(user_id)
     except Exception:
         waiting = 0
@@ -82,6 +94,7 @@ async def card(user_id: int) -> tuple:
         [InlineKeyboardButton(text="🌦 Погода", callback_data="wx_again"),
          InlineKeyboardButton(text="📰 Новости", callback_data="city_news")],
         [InlineKeyboardButton(text="🔔 Что присылать", callback_data="subs_open")],
+        [InlineKeyboardButton(text="⭐ Личная подборка", callback_data="mk_open")],
         [InlineKeyboardButton(text="Посмотреть всё остальное",
                               callback_data="go_home")],
     ]

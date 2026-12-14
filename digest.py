@@ -445,6 +445,24 @@ async def _weather_row():
         url=f"https://t.me/{username.lstrip('@')}?start=weather")]
 
 
+async def _marks_row():
+    """«Хотите личную подборку?» под утренним выпуском.
+
+    Ленту выбирает редактор — то, что важно вообще. Человек приходит не
+    за этим: один ждёт слова BRCA, другой ключевой ставки, третий
+    следит за своей страной. Эти строки проходят мимо него через день.
+
+    Кнопка-ссылка, а не callback: читатель мог прийти из репоста и о
+    боте не знать — по ссылке он попадает прямо на экран подборки.
+    """
+    username = await database.get_setting(BOT_KEY)
+    if not username:
+        return None
+    return [InlineKeyboardButton(
+        text="⭐ Хотите личную подборку?",
+        url=f"https://t.me/{username.lstrip('@')}?start=metki")]
+
+
 async def _offer_row(section: str):
     offer = OFFERS.get(section)
     username = await database.get_setting(BOT_KEY)
@@ -2319,6 +2337,7 @@ async def _publish_slot(bot: Bot, force: str = None, box: dict = None) -> str:
             picture = b""
 
         rows = [row for row in (await _weather_row(), await _eco_row(),
+                                await _marks_row(),
                                 await _club_row("morning", bot)) if row]
         keyboard = InlineKeyboardMarkup(inline_keyboard=rows) if rows else None
 
@@ -2377,6 +2396,16 @@ async def _publish_slot(bot: Bot, force: str = None, box: dict = None) -> str:
         # публикаций, а утренний выпуск идёт своим путём.
         for message in posted:
             await _mirror(bot, chat, message.message_id, "morning")
+
+        # Личная подборка. Кто отметил свои слова — получает те строки
+        # ленты, где они встретились. После публикации, а не до: канал
+        # первым, личное следом.
+        try:
+            import markers
+            await markers.sweep(bot, "утренние новости",
+                                markers.headlines(news))
+        except Exception as e:
+            logging.warning(f"Подборка по утренним новостям не прошла: {e}")
 
         # «Что в мире» — отдельным постом по тем же причинам, что и
         # генетика: своя тема, свой читатель и своя клавиатура, которой
@@ -2486,6 +2515,12 @@ async def _publish_slot(bot: Bot, force: str = None, box: dict = None) -> str:
             return f"ошибка: {e}"
         await _mark_slot(slot)
         await _mirror(bot, chat, sent.message_id, "politics")
+        try:
+            import markers
+            await markers.sweep(bot, "политика за сутки",
+                                await politics.headlines())
+        except Exception as e:
+            logging.warning(f"Подборка по политике не прошла: {e}")
         return "политика вышла"
 
     if slot == "genetics":
@@ -2540,6 +2575,12 @@ async def _publish_slot(bot: Bot, force: str = None, box: dict = None) -> str:
                 await subs.deliver(bot, "genetics", body)
             except Exception as e:
                 logging.warning(f"Личная рассылка медицины не прошла: {e}")
+            try:
+                import markers
+                await markers.sweep(bot, "новости медицины",
+                                    (await _genetics_text()).split("\n"))
+            except Exception as e:
+                logging.warning(f"Подборка по медицине не прошла: {e}")
             return "новости медицины вышли"
 
     section = SLOT_SECTION.get(slot)

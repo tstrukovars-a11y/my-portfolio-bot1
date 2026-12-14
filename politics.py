@@ -352,3 +352,22 @@ async def post_text() -> str:
         if one:
             blocks.append(one)
     return HEAD + "\n\n" + "\n\n".join(blocks) if blocks else ""
+
+
+async def headlines() -> list:
+    """Заголовки со ссылками из всех стран — строками «• [имя](адрес)».
+
+    Пост собран на HTML и ссылки в нём уже развёрнуты; для просева по
+    личным меткам нужна отдельная, однородная форма — та же, в которой
+    приходят утренние и медицинские ленты.
+    """
+    out = []
+    for key in COUNTRIES:
+        got = await database.get_daily_news(key)
+        content = got[0] if isinstance(got, (tuple, list)) else got
+        for row in str(content or "").splitlines():
+            parts = row.split("\t")
+            if parts[0] == "L" and len(parts) > 2 and \
+                    parts[2].strip().startswith("http"):
+                out.append(f"• [{parts[1].strip()}]({parts[2].strip()})")
+    return out

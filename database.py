@@ -4622,6 +4622,25 @@ async def subscribers_of(prefix: str, slot: str) -> list:
     return out
 
 
+async def settings_like(prefix: str) -> list:
+    """(ключ, значение) всех непустых настроек с этим началом.
+
+    То же, что subscribers_of, но без разбора значения: метки читателя
+    лежат строкой JSON, и решать, подходит ли она, должен тот, кто её
+    понимает.
+    """
+    try:
+        pool = await get_pool()
+        async with pool.acquire() as conn:
+            rows = await conn.fetch(
+                f"""SELECT key, value FROM {SCHEMA}.settings
+                    WHERE key LIKE $1 AND value <> ''""", prefix + "%")
+    except Exception as e:
+        logging.error(f"Настройки по «{prefix}» недоступны: {e}")
+        return []
+    return [(row["key"], row["value"]) for row in rows]
+
+
 # --- ДОСТУП К НАВЫКАМ ---
 #
 # Даты храним наивным UTC: в этих колонках TIMESTAMP без зоны, и осознанное
