@@ -165,7 +165,10 @@ def test_a_new_handler_is_closed_by_default():
 
 # --- человек получает то, за чем шёл ----------------------------------
 
-def test_the_person_gets_the_same_button_in_private():
+def test_разбор_открывается_в_личке_сразу():
+    """Человек нажал «Как это касается меня» — и видит список тем, а не
+    рассказ о том, почему разговор переехал. Второе нажатие теряло
+    половину пришедших."""
     markup = Markup([[Button("📊 Как это касается меня", "eco_open")]])
     call = Call("eco_open", markup=markup)
     run_guard(call)
@@ -173,14 +176,27 @@ def test_the_person_gets_the_same_button_in_private():
     assert len(call.bot.sent) == 1
     sent = call.bot.sent[0]
     assert sent["chat"] == 777, "написали не тому человеку"
+    assert public.LEAD not in sent["text"], \
+        "промежуточная фраза вместо содержимого"
+
+
+def test_обычная_кнопка_по_прежнему_зовёт_нажать_в_личке():
+    """Прямо открываются только разборы: у остальных кнопок за дверью
+    свой обработчик, и подменить его здесь нечем."""
+    markup = Markup([[Button("🔔 Подписки", "sub_t_books")]])
+    call = Call("sub_t_books", markup=markup)
+    run_guard(call)
+
+    sent = call.bot.sent[0]
+    assert sent["text"] == public.LEAD
     button = sent["markup"].inline_keyboard[0][0]
-    assert button.callback_data == "eco_open"
-    assert button.text == "📊 Как это касается меня", \
+    assert button.callback_data == "sub_t_books"
+    assert button.text == "🔔 Подписки", \
         "в личке кнопка должна выглядеть так же, иначе человек её не узнает"
 
 
 def test_the_person_is_told_where_it_opened():
-    call = Call("eco_open")
+    call = Call("sub_t_books")
     run_guard(call)
     assert call.popups and "личке" in call.popups[0]
 
@@ -188,13 +204,13 @@ def test_the_person_is_told_where_it_opened():
 def test_a_stranger_who_never_wrote_to_the_bot_is_told_how():
     """Telegram не даёт боту написать первым. Человек должен понять,
     почему ничего не произошло."""
-    call = Call("eco_open", bot=Bot(closed=True))
+    call = Call("sub_t_books", bot=Bot(closed=True))
     run_guard(call)
     assert call.popups and "Напишите" in call.popups[0]
 
 
 def test_the_label_falls_back_when_the_button_is_gone():
-    call = Call("eco_open", markup=Markup([[Button("Другое", "other")]]))
+    call = Call("sub_t_books", markup=Markup([[Button("Другое", "other")]]))
     run_guard(call)
     assert call.bot.sent[0]["markup"].inline_keyboard[0][0].text == "Открыть"
 

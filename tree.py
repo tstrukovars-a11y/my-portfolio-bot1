@@ -13,9 +13,18 @@
 # тех, что уже написаны врачом-генетиком. Модель здесь не сочиняет
 # содержание, а перекладывает написанное в вопросы и ответы. Поэтому:
 #
-#   • сборка запускается владелицей, а не сама;
+#   • сборка из статей запускается владелицей, а не сама;
 #   • результат показывается ей до того, как его увидят люди;
 #   • модели запрещено добавлять от себя, советовать и ставить диагнозы.
+#
+# У разбора по НОВОСТЯМ порядок другой, и это решение владелицы.
+# Медицинская лента собирается к девяти утра и к завтрашнему дню
+# бесполезна, как вчерашняя газета: вычитывать её каждый день некогда,
+# а кнопка «Как это касается меня» под свежим постом вела в «разбор
+# ещё собирается» — то есть не работала вовсе. Поэтому он публикуется
+# сам, как экономический. Третий запрет при этом не снят, а он здесь
+# и есть главный: ни диагнозов, ни советов сдавать анализы, и только
+# то, что написано в заголовках.
 #
 # Приписки «это не рекомендация» на экране нет намеренно. Объясняет врач
 # своими же словами, и извинение от бота под её текстом выглядит так,
@@ -60,7 +69,7 @@ KINDS = {
     # не каждый месяц пополняются, и разбор не собирался вовсе.
     # Новости по генетике бот и так забирает каждый день для раздела
     # «Что нового» — тот же материал годится и на разбор.
-    "g": {"title": "🧬 Генетика", "mark": "🧬", "live": "genetics_tree",
+    "g": {"title": "⚕️ Медицина", "mark": "⚕️", "live": "genetics_tree",
           "draft": "genetics_tree_draft", "articles": False,
           "source": "gennews"},
     "e": {"title": "📊 Экономика", "mark": "📊", "live": "economy_tree",
@@ -753,46 +762,66 @@ ALL_TEXT = ("🌳 <b>Как это касается меня</b>\n\n"
             "перейти в соседнюю, когда до неё дойдёт разговор.")
 
 
-async def show_list(message: Message, kind: str = "g", draft: bool = False,
-                    replace: bool = False):
+async def list_view(kind: str = "g", draft: bool = False):
+    """(текст, кнопки) экрана со списком тем.
+
+    Отдельно от показа — чтобы тот же экран можно было открыть не
+    только в ответ на нажатие, но и первым сообщением в личке: кнопка
+    под постом в канале приводит человека сюда, и промежуточное «вы
+    нажали кнопку в канале» ему не нужно.
+    """
     if kind == ALL:
         items = await all_trees(draft)
         if not items:
-            await message.answer("Разбор пока не собран.")
-            return
-        text, markup = ALL_TEXT, _all_kb(items, draft)
-    else:
-        data = await tree("draft" if draft else "live", kind)
-        if not data or not (data.get("trees") or {}):
-            # Разбора этого вида ещё нет. Соседние темы сюда не
-            # подставляем: человек нажал «Генетика», и пять кнопок про
-            # ставку ЦБ — это не «лучше пустого экрана», это другой
-            # раздел под чужой вывеской. Раздел должен быть про то, что
-            # на нём написано.
-            #
-            # Поэтому уводим туда, где у этой темы есть что показать:
-            # у генетики свои статьи, новости и разбор теста. Ссылка на
-            # остальные разборы остаётся — одной строкой, а не списком.
-            items = await all_trees(draft)
-            text = (f"🌳 <b>{KINDS[kind]['title']}</b>\n\n"
-                    "Разбор вопросами по этой теме ещё собирается — его "
-                    "вычитывают перед тем, как показать.")
-            rows = []
-            home = HOME_OF.get(kind)
-            if home:
-                rows.append([InlineKeyboardButton(
-                    text=KINDS[kind]["title"] + " в боте", callback_data=home)])
-                text += ("\n\nВсё остальное по теме на месте: статьи, "
-                         "новости и разбор по кнопке ниже.")
-            if items:
-                rows.append([InlineKeyboardButton(
-                    text="🌳 Разборы по другим темам",
-                    callback_data=("trd_" if draft else "tre_") + ALL + "_list")])
-            rows.append([InlineKeyboardButton(text="⇦", callback_data="go_home")])
-            markup = InlineKeyboardMarkup(inline_keyboard=rows)
-        else:
-            text = LIST_TEXT.format(title=KINDS[kind]["title"])
-            markup = _list_kb(kind, data, draft)
+            return "Разбор пока не собран.", None
+        return ALL_TEXT, _all_kb(items, draft)
+
+    data = await tree("draft" if draft else "live", kind)
+    if data and (data.get("trees") or {}):
+        return (LIST_TEXT.format(title=KINDS[kind]["title"]),
+                _list_kb(kind, data, draft))
+
+    # Разбора этого вида ещё нет. Соседние темы сюда не подставляем:
+    # человек нажал «Медицина», и пять кнопок про ставку ЦБ — это не
+    # «лучше пустого экрана», это другой раздел под чужой вывеской.
+    items = await all_trees(draft)
+    text = (f"🌳 <b>{KINDS[kind]['title']}</b>\n\n"
+            "Разбор вопросами по этой теме ещё собирается — его "
+            "вычитывают перед тем, как показать.")
+    rows = []
+    home = HOME_OF.get(kind)
+    if home:
+        rows.append([InlineKeyboardButton(
+            text=KINDS[kind]["title"] + " в боте", callback_data=home)])
+        text += ("\n\nВсё остальное по теме на месте: статьи, "
+                 "новости и разбор по кнопке ниже.")
+    if items:
+        rows.append([InlineKeyboardButton(
+            text="🌳 Разборы по другим темам",
+            callback_data=("trd_" if draft else "tre_") + ALL + "_list")])
+    rows.append([InlineKeyboardButton(text="⇦", callback_data="go_home")])
+    return text, InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+async def open_in_private(bot, user_id: int, kind: str = ALL) -> bool:
+    """Открыть список тем сразу в личке. True — дошло.
+
+    Нужна там, где нажатие пришло из канала: писать в канал нельзя, а
+    посылать человеку «нажмите ещё раз» — значит терять половину на
+    втором нажатии и злить остальных.
+    """
+    text, markup = await list_view(ALL if kind not in KINDS else kind)
+    try:
+        await bot.send_message(user_id, text, reply_markup=markup)
+        return True
+    except Exception as e:
+        logging.info(f"Разбор в личку не ушёл: {e}")
+        return False
+
+
+async def show_list(message: Message, kind: str = "g", draft: bool = False,
+                    replace: bool = False):
+    text, markup = await list_view(kind, draft)
     if replace:
         try:
             await message.edit_text(text, reply_markup=markup)

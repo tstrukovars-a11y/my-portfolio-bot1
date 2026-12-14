@@ -235,7 +235,7 @@ def test_длинный_режется_по_границе_абзаца():
     para = "*жирный абзац про курс и про то, что вчера случилось*"
     text = "\n\n".join([para] * 40)
     head, tail = digest._split_by_paragraph(text)
-    assert len(head) <= digest.MAX_CAPTION
+    assert digest._visible_len(head) <= digest.MAX_CAPTION
     assert head.count("*") % 2 == 0, "звёздочка осталась незакрытой"
     assert tail.startswith("*") and head + "\n\n" + tail == text
 
@@ -245,3 +245,30 @@ def test_абзац_длиннее_подписи_режется_как_рань
     text = "слово " * 400
     head, tail = digest._split_by_paragraph(text)
     assert len(head) <= digest.MAX_CAPTION and tail
+
+
+def test_адреса_ссылок_в_подпись_не_считаются():
+    """Телеграм меряет подпись после разбора разметки: адрес уезжает в
+    entity. Считали сырой текст — и утро с четырьмя ссылками рвалось
+    надвое, хотя читателю его видно знаков на девятьсот."""
+    import digest
+    links = "\n".join(
+        f"• [Заголовок новости номер {i} про экономику и курс]"
+        f"(https://example.com/very/long/address/{i}/{'x' * 60})"
+        for i in range(4))
+    text = "Сводка. " * 60 + "\n\n*Подробности:*\n" + links
+    assert len(text) > digest.MAX_CAPTION, "проверяем именно длинный сырой текст"
+    assert digest._visible_len(text) < digest.MAX_CAPTION
+    assert digest._split_by_paragraph(text) == (text, "")
+
+
+def test_молчащий_раздел_не_остаётся_незамеченным():
+    """«Задача дня не вышла» — а причина лежала в настройке, куда надо
+    пойти и открыть. Со стороны это неотличимо от поломки."""
+    import inspect
+    body = inspect.getsource(digest.publish_slot)
+    assert "_tell_owner_silent" in body
+    assert "was != f\"{day}|{result}\"" in body, \
+        "письмо должно приходить раз в день, а не каждые пять минут"
+    teller = inspect.getsource(digest._tell_owner_silent)
+    assert "puzzle_daily.health_line" in teller

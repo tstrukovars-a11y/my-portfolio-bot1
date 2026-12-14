@@ -25,7 +25,7 @@ def test_the_link_is_built_through_the_shared_resolver():
 def test_a_closed_private_chat_still_gets_the_link():
     """Не писал боту — именно ссылка и нужна: по ней он туда попадёт."""
     body = inspect.getsource(public.keep_private)
-    assert body.index("opened = False") < body.index("event.answer(url=url)")
+    assert body.index("opened = False") < body.rindex("event.answer(url=url)")
 
 
 def test_the_old_popups_remain_as_a_fallback():

@@ -42,12 +42,14 @@ router = Router()
 
 SCHEDULE = [
     ("08:00", "morning",  "Доброе утро. Вот что случилось вчера."),
-    ("08:40", "results",  None),
-    ("09:00", "politics", None),
+    ("08:30", "politics", None),
     # Медицина идёт сразу за политикой: это тоже новости, и читают их
     # тем же утренним заходом. В одиночестве посреди дня рубрика
     # выглядела вставкой из другого канала.
-    ("09:30", "genetics", None),
+    ("09:00", "genetics", None),
+    # Теннис двумя постами подряд: вчерашние итоги и сегодняшнее
+    # расписание. Разносить их по дню незачем — это один разговор.
+    ("09:30", "results",  None),
     ("10:00", "tennis",   None),
     ("11:00", "books",    None),
     ("14:30", "puzzle",   None),
@@ -57,7 +59,7 @@ SCHEDULE = [
     # путешествиями и спортом остаётся место, где взгляд не занят.
     ("17:30", "art",      None),
     ("19:00", "sport",    None),
-    ("20:30", "dinner",   "Приятного вечера."),
+    ("19:30", "dinner",   "Приятного вечера."),
 ]
 
 # На выходных первый выпуск на час позже. В субботу человек не встаёт по
@@ -521,7 +523,7 @@ SLOT_TITLES = {
     # Медицинских рубрик в сетке две, и путать их дорого: в 09:30
     # выходит разбор из справочника — ваши статьи, а не лента. Обзор
     # новостей идёт утром, отдельным постом следом за выпуском.
-    "genetics": "⚕️ Новости медицины: статья из справочника",
+    "genetics": "⚕️ Новости медицины: заголовки дня",
     "puzzle": "🧩 Задача дня",
     "travel": "🌍 Путешествия",
     "art": "🖼 Картина дня",
@@ -679,6 +681,39 @@ def _split_caption(caption: str) -> tuple[str, str]:
     return caption[:cut].rstrip(), caption[cut:].strip()
 
 
+MD_LINK = re.compile(r"\[([^\]]*)\]\([^)]*\)")
+
+
+def _visible_len(text: str) -> int:
+    """Сколько знаков из размеченного текста увидит читатель.
+
+    Телеграм меряет подпись ПОСЛЕ разбора разметки: адрес ссылки
+    уезжает в entity и в тысячу знаков не входит вовсе, звёздочки
+    курсива исчезают, обратная косая перед экранированным знаком —
+    тоже.
+
+    Мерили сырой markdown — и утренний выпуск с четырьмя ссылками
+    «не помещался» в подпись, хотя читателю его видно знаков на
+    девятьсот. Четыре адреса весили больше трёхсот знаков, пост
+    разваливался надвое на ровном месте, и «Подробности» уезжали
+    отдельным сообщением без начала.
+    """
+    plain = MD_LINK.sub(lambda m: m.group(1), text)
+    count, i = 0, 0
+    while i < len(plain):
+        char = plain[i]
+        if char == "\\" and i + 1 < len(plain):
+            count += 1
+            i += 2
+            continue
+        if char in "*_`":
+            i += 1
+            continue
+        count += 1
+        i += 1
+    return count
+
+
 def _split_by_paragraph(caption: str) -> tuple[str, str]:
     """То же, но по границе абзаца.
 
@@ -688,12 +723,22 @@ def _split_by_paragraph(caption: str) -> tuple[str, str]:
     кривой строкой. По пустой строке так не выходит: разметка каждого
     абзаца закрыта внутри него.
     """
-    if len(caption) <= MAX_CAPTION:
+    if _visible_len(caption) <= MAX_CAPTION:
         return caption, ""
-    cut = caption[:MAX_CAPTION].rfind("\n\n")
-    if cut < MAX_CAPTION // 3:      # абзац сам длиннее подписи
+
+    blocks = caption.split("\n\n")
+    head, used = [], 0
+    for block in blocks:
+        size = _visible_len(block) + (2 if head else 0)
+        if head and used + size > MAX_CAPTION:
+            break
+        head.append(block)
+        used += size
+    # Первый же абзац длиннее подписи — по абзацам не разложить.
+    if len(head) == len(blocks) or _visible_len(head[0]) > MAX_CAPTION:
         return _split_caption(caption)
-    return caption[:cut].rstrip(), caption[cut:].strip()
+    return ("\n\n".join(head).rstrip(),
+            "\n\n".join(blocks[len(head):]).strip())
 
 
 async def _send(bot: Bot, chat: int, thread, caption: str, photo, video, markup):
@@ -1962,7 +2007,7 @@ async def _genetics_post() -> str:
         hits = gen_hits(line, watch)
         shown.append(("⭐ " + line) if hits else line)
     head = "\n".join(shown)
-    return (f"🧬 *Генетика*\n\n{news_fetcher._escape_markdown(summary)}\n\n"
+    return (f"⚕️ *Новости медицины*\n\n{news_fetcher._escape_markdown(summary)}\n\n"
             f"*Источники:*\n{head}")
 
 
@@ -2098,6 +2143,43 @@ async def slot_outcome(slot: str):
     return (day, why) if why else ("", "")
 
 
+# Чем начинается строка, когда раздел не вышел. Остальные её виды —
+# это отчёт об удаче, и беспокоить ими некого.
+FAILED = ("ошибка", "банк", "у задачи", "канал", "публиковать", "нет ",
+          "фактов нет", "новостей нет")
+
+
+async def _tell_owner_silent(bot: Bot, slot: str, why: str):
+    """Сказать владелице, что раздел сегодня промолчал и почему.
+
+    Причина и раньше записывалась — но в настройку, которую надо пойти
+    и открыть. Со стороны это выглядело как «задача дня просто
+    пропала»: в канале тишина, в боте тишина, а объяснение лежит в
+    месте, о котором надо знать.
+
+    Один раз на раздел в день. Планировщик просыпается каждые пять
+    минут, и неудача повторяется десятками — письмо о ней должно
+    прийти однажды, иначе его перестанут читать.
+    """
+    if not config.ADMIN_ID:
+        return
+    title = SECTION_TITLES.get(SLOT_SECTION.get(slot, slot)) \
+        or SLOT_TITLES.get(slot) or slot
+    body = [f"🔕 <b>{html.escape(title)}</b> сегодня не вышел.",
+            "", html.escape(why)]
+    if slot == "puzzle":
+        try:
+            import puzzle_daily
+            body += ["", html.escape(
+                puzzle_daily.health_line(await puzzle_daily.health()))]
+        except Exception as e:
+            logging.warning(f"Состояние банка задач не прочиталось: {e}")
+    try:
+        await bot.send_message(config.ADMIN_ID, "\n".join(body))
+    except Exception as e:
+        logging.info(f"Письмо о молчании раздела не ушло: {e}")
+
+
 async def publish_slot(bot: Bot, force: str = None) -> str:
     """Публикует то, что положено по времени. Строка — для лога."""
     box = {}
@@ -2106,7 +2188,10 @@ async def publish_slot(bot: Bot, force: str = None) -> str:
     if slot and result != "не время":
         try:
             day = (await _local_now()).strftime("%Y-%m-%d")
+            was = await database.get_setting(WHY_KEY + slot) or ""
             await database.set_setting(WHY_KEY + slot, f"{day}|{result}")
+            if result.startswith(FAILED) and was != f"{day}|{result}":
+                await _tell_owner_silent(bot, slot, result)
         except Exception as e:
             logging.warning(f"Причина по разделу {slot} не записалась: {e}")
     return result
@@ -2160,36 +2245,16 @@ async def _publish_slot(bot: Bot, force: str = None, box: dict = None) -> str:
             parts.append(f"_{_motto(await _local_now())}_")
         parts.append(news)
 
-        # Генетика больше не внутри выпуска, а отдельным постом следом.
+        # Медицина уехала из утреннего выпуска в свой слот на 09:00.
         #
-        # Внутри она была третьим блоком из шести, между курсами и
-        # погодой: читатель, пришедший за ней, искал её глазами, а
-        # пришедший за новостями — пролистывал. И главное, у блока
-        # внутри поста не может быть своей клавиатуры — поэтому у
-        # экономики кнопка «как это касается меня» была, а у генетики
-        # нет, хотя вопрос там острее.
-        # Пауза раздела снимает и этот пост. Он выходит мимо сетки, своим
-        # путём, и выключение слота его бы не остановило: в канале было бы
-        # тихо в 13:00 и шумно в 08:00, то есть ровно то, чего не хотели.
-        gen_off = "genetics" in await paused_slots()
-        try:
-            genetics = "" if gen_off else await _genetics_post()
-            # Отмеченное владелица получает отдельно и лично — и на паузе
-            # тоже: пауза про шум в канале, а не про её почту.
-            await gen_alert(bot)
-            # Разбор генетики собирается к утру сам, но людям его
-            # по-прежнему открывает владелица: это медицина, и очередь
-            # «сначала она, потом люди» в tree.py заведена намеренно.
-            # Молчит, если разбор уже опубликован.
-            try:
-                if not gen_off:
-                    import tree
-                    await tree.prepare(bot, "g")
-            except Exception as e:
-                logging.warning(f"Черновик разбора генетики не собрался: {e}")
-        except Exception as e:
-            logging.warning(f"Дайджест: обзор генетики не собрался: {e}")
-            genetics = ""
+        # Она шла здесь же, вторым постом следом за утром, и выходила в
+        # 08:04 — то есть мимо сетки. В расписании канала её час стоял
+        # один, а в ленте она появлялась в другой: владелица видела
+        # «Генетика, 08:04» и справедливо считала, что сетка не
+        # сработала. Теперь слот один и час один.
+        #
+        # Заодно это чинит паузу: раздел, выходящий мимо сетки,
+        # выключением слота не останавливался.
 
         # Курсы и индексы держим отдельно от остального текста: в канал
         # они уходят картинкой, и повторять те же цифры подписью значит
@@ -2237,8 +2302,6 @@ async def _publish_slot(bot: Bot, force: str = None, box: dict = None) -> str:
         try:
             import subs
             await subs.deliver(bot, "morning", text)
-            if genetics:
-                await subs.deliver(bot, "genetics", genetics)
         except Exception as e:
             logging.warning(f"Личная рассылка утра не прошла: {e}")
 
@@ -2341,27 +2404,6 @@ async def _publish_slot(bot: Bot, force: str = None, box: dict = None) -> str:
                 # нельзя: главное в канале есть, и это важнее.
                 logging.error(f"Дайджест: «Что в мире» не вышло: {e}")
 
-        # Генетика — вторым постом, со своей кнопкой. Пауза не для
-        # красоты: два сообщения подряд Telegram показывает одним
-        # уведомлением, и второе теряется.
-        if genetics:
-            await asyncio.sleep(3.2)
-            gen_rows = await _genetics_rows(bot)
-            try:
-                gen_sent = await bot.send_message(
-                    chat, genetics[:MAX_MESSAGE],
-                    message_thread_id=thread,
-                    parse_mode="Markdown",
-                    disable_web_page_preview=True,
-                    reply_markup=(InlineKeyboardMarkup(inline_keyboard=gen_rows)
-                                  if gen_rows else None))
-                await _mirror(bot, chat, gen_sent.message_id, "genetics")
-            except Exception as e:
-                # Утро уже вышло — ронять весь выпуск из-за генетики
-                # нельзя: пост в канале есть, и это важнее.
-                logging.error(f"Дайджест: генетика не вышла: {e}")
-                return "утренние новости (генетика не вышла)"
-            return "утренние новости и генетика"
         return "утренние новости"
 
     if slot == "results":
@@ -2445,6 +2487,60 @@ async def _publish_slot(bot: Bot, force: str = None, box: dict = None) -> str:
         await _mark_slot(slot)
         await _mirror(bot, chat, sent.message_id, "politics")
         return "политика вышла"
+
+    if slot == "genetics":
+        # Отмеченное владелица получает отдельно и лично — раньше, чем
+        # канал: в ленте из трёх строк своя строка теряется.
+        try:
+            await gen_alert(bot)
+        except Exception as e:
+            logging.warning(f"Личное письмо по отмеченному не ушло: {e}")
+
+        # Разбор вопросами пересобирается к самому выпуску и сразу
+        # открывается людям — как экономический, по тем же причинам:
+        # он про сегодняшние заголовки, и вчерашний в нём бесполезен,
+        # а вычитывать ежедневное владелице некогда. Запреты в промпте
+        # те же, и они жёстче, чем у экономики: ни диагнозов, ни
+        # советов сдавать анализы.
+        try:
+            import tree
+            fresh, problem = await tree.build("g")
+            if problem:
+                logging.info(f"Разбор медицины не собрался: {problem}")
+            else:
+                await tree.save_tree(fresh, "live", "g")
+        except Exception as e:
+            logging.warning(f"Разбор медицины не собрался: {e}")
+
+        try:
+            body = await _genetics_post()
+        except Exception as e:
+            logging.warning(f"Дайджест: обзор медицины не собрался: {e}")
+            body = ""
+        # Лент сегодня нет — слот не пустует: у раздела есть свой
+        # справочник, и статья оттуда лучше тишины. Падаем в общую
+        # ветку ниже.
+        if body:
+            gen_rows = await _genetics_rows(bot)
+            try:
+                sent = await bot.send_message(
+                    chat, body[:MAX_MESSAGE],
+                    message_thread_id=thread,
+                    parse_mode="Markdown",
+                    disable_web_page_preview=True,
+                    reply_markup=(InlineKeyboardMarkup(inline_keyboard=gen_rows)
+                                  if gen_rows else None))
+            except Exception as e:
+                logging.error(f"Дайджест: медицина не вышла: {e}")
+                return f"ошибка: {e}"
+            await _mark_slot(slot)
+            await _mirror(bot, chat, sent.message_id, "genetics")
+            try:
+                import subs
+                await subs.deliver(bot, "genetics", body)
+            except Exception as e:
+                logging.warning(f"Личная рассылка медицины не прошла: {e}")
+            return "новости медицины вышли"
 
     section = SLOT_SECTION.get(slot)
     if not section:

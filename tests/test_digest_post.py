@@ -251,7 +251,7 @@ def test_genetics_block_shows_summary_and_links(monkeypatch, settings):
     monkeypatch.setattr(digest, "_genetics_text", headlines)
     monkeypatch.setattr(digest, "_summary", summary)
     post = run(digest._genetics_post())
-    assert "🧬" in post and "Короткий разбор" in post
+    assert "Новости медицины" in post and "Короткий разбор" in post
     assert "Первый" in post and "Лишний" not in post, "в пост лезет всё подряд"
 
 
@@ -630,3 +630,26 @@ def test_an_unnamed_reason_is_not_a_service_remark():
 def test_empty_is_not_meta():
     assert digest.is_meta("") is False
     assert digest.is_meta(None) is False
+
+
+# --- медицина своим слотом ---------------------------------------------
+
+def test_медицина_не_едет_в_утреннем_выпуске():
+    """Она выходила вторым постом следом за утром — то есть в 08:04,
+    мимо сетки. В расписании её час стоял один, а в ленте она
+    появлялась в другой, и пауза раздела её не останавливала."""
+    import inspect
+    body = inspect.getsource(digest._publish_slot)
+    morning = body[body.index('if slot == "morning"'):body.index('if slot == "results"')]
+    assert "_genetics_post" not in morning
+    assert '("09:00", "genetics", None)' in inspect.getsource(digest)
+
+
+def test_разбор_медицины_открывается_людям_сам():
+    """Кнопка «Как это касается меня» под свежим постом вела в «разбор
+    ещё собирается»: черновик ждал владелицу, а лента устаревала за
+    сутки. Теперь он публикуется к самому выпуску, как экономический."""
+    import inspect
+    body = inspect.getsource(digest._publish_slot)
+    gen = body[body.index('if slot == "genetics"'):]
+    assert 'tree.build("g")' in gen and 'save_tree(fresh, "live", "g")' in gen

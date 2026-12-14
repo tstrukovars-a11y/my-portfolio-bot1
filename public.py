@@ -60,6 +60,12 @@ MOVED = "Открыла у вас в личке — чтобы не мешать
 
 LEAD = ("Вы нажали кнопку в канале. Отвечаю здесь: в канале это увидели "
         "бы все подписчики.")
+
+# Кнопки, под которыми нет ничего, кроме списка тем: их содержимое
+# можно прислать первым же сообщением в личку, не спрашивая второго
+# нажатия. Имена старые — они стоят под давно вышедшими постами и
+# останутся там навсегда.
+OPEN_DIRECT = {"learn_open", "tree_open", "eco_open"}
 BLOCKED_POPUP = "Здесь это не открывается. Напишите боту — отвечу лично."
 
 # Служебное в общем чате не показывается никому, включая владелицу:
@@ -245,6 +251,25 @@ async def keep_private(handler, event, data):
             return None
 
     from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
+
+    # Разбор открываем сразу, без промежуточного шага.
+    #
+    # Было так: человек нажимал «Как это касается меня» под постом,
+    # получал в личку «вы нажали кнопку в канале» и ту же кнопку ещё
+    # раз. Фраза ничего не объясняла, а второе нажатие теряло половину
+    # пришедших. Своего чата у этих кнопок нет, писать им некуда — так
+    # пусть первым, что человек увидит в переписке, будет сам список
+    # тем, а не рассказ о том, почему он здесь.
+    if event.data in OPEN_DIRECT or event.data.startswith("learn_"):
+        import tree
+        kind = event.data[len("learn_"):] if event.data.startswith("learn_") \
+            else tree.ALL
+        if await tree.open_in_private(event.bot, event.from_user.id,
+                                      kind or tree.ALL):
+            import common
+            url = await common.deep_link("open", event.bot)
+            await event.answer(url=url) if url else await event.answer(MOVED)
+            return None
 
     label = button_of(getattr(event.message, "reply_markup", None), event.data)
     try:
