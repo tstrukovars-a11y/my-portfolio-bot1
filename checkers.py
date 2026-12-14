@@ -42,7 +42,16 @@ LIGHT = "⠀"            # пустой знак Брайля: кнопке не
 FACE = {"w": "⚪", "b": "⚫", "W": "🤍", "B": "🖤",
         EMPTY: LIGHT, TAKEN: "✖️"}
 PICKED = "🔘"
-TARGET = "🟢"
+TARGET = "•"           # точка видна и там, где Телеграм не красит кнопки
+
+# ЦВЕТ КЛЕТОК. Телеграм умеет красить кнопку только в три цвета —
+# синий, зелёный, красный (поле style), — а остальные кнопки берут
+# цвет темы телефона. Этого хватает на доску: тёмные поля синие,
+# светлые обычные, а куда можно пойти — зелёные. Старые версии
+# Телеграма цвет не покажут, и доска останется как была: шашки и
+# точки на месте ходов.
+DARK_STYLE = "primary"
+GOAL_STYLE = "success"
 
 DIRS = ((-1, -1), (-1, 1), (1, -1), (1, 1))
 FORWARD = {WHITE: -1, BLACK: 1}
@@ -280,7 +289,10 @@ def keyboard(g: dict = None, inline: bool = False) -> InlineKeyboardMarkup:
             else:
                 face = FACE[board[i]]
             data = f"cki_{i}" if inline else f"ck_{g['id']}_{i}"
-            line.append(InlineKeyboardButton(text=face, callback_data=data))
+            style = (None if not dark(i) else
+                     GOAL_STYLE if i in goals else DARK_STYLE)
+            line.append(InlineKeyboardButton(text=face, callback_data=data,
+                                             style=style))
         rows.append(line)
     if g.get("finished"):
         if not inline:
@@ -329,7 +341,7 @@ def caption(g: dict = None) -> str:
                         else " — второй игрок, нажмите чёрную шашку"))
         if must_capture(board, side):
             lines.append("Есть взятие — бить обязательно.")
-    lines += ["", "<i>Нажмите шашку, потом клетку 🟢. "
+    lines += ["", "<i>Нажмите шашку, потом зелёную клетку. "
                   f"{FACE['W']}{FACE['B']} — дамки.</i>"]
     return "\n".join(lines)
 

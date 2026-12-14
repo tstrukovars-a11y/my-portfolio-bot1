@@ -179,3 +179,13 @@ def test_доска_влезает_в_кнопки_телеграма():
     assert all(len(row) <= 8 for row in markup.inline_keyboard)
     assert all(b.text.strip() or b.text == ck.LIGHT for b in buttons)
     assert all(len(b.callback_data.encode()) <= 64 for b in buttons)
+
+
+def test_доска_в_шахматном_порядке_и_ходы_зелёные():
+    g = ck.new_game(id=1)
+    ck.press(g, sq("c3"))
+    rows = ck.keyboard(g).inline_keyboard[:8]
+    cell = lambda name: rows[sq(name) // 8][sq(name) % 8]
+    assert cell("a1").style == "primary" and cell("b1").style is None
+    assert cell("b4").style == "success" and cell("d4").style == "success"
+    assert cell("b4").text == ck.TARGET, "без цвета место хода всё равно видно"
