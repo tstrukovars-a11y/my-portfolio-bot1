@@ -189,3 +189,134 @@ def test_доска_в_шахматном_порядке_и_ходы_зелён�
     assert cell("a1").style == "primary" and cell("b1").style is None
     assert cell("b4").style == "success" and cell("d4").style == "success"
     assert cell("b4").text == ck.TARGET, "без цвета место хода всё равно видно"
+
+
+
+# --- часы: 20 секунд на ход -------------------------------------------
+
+from datetime import datetime, timedelta
+
+T0 = datetime(2026, 12, 14, 12, 0, 0)
+
+
+def later(sec):
+    return T0 + timedelta(seconds=sec)
+
+
+def seated():
+    """Двое за доской, белые сделали первый ход, ходят чёрные."""
+    g = ck.new_game(id=1)
+    ck.take_turn(g, user(1, "Аня"), sq("c3"), private=False, now=T0)
+    ck.take_turn(g, user(1, "Аня"), sq("d4"), private=False, now=T0)
+    ck.take_turn(g, user(2, "Борис"), sq("f6"), private=False, now=later(3))
+    return g
+
+
+def test_часы_пошли_когда_белые_сели_за_доску():
+    g = ck.new_game(id=1)
+    ck.take_turn(g, user(1), sq("c3"), private=False, now=T0)
+    assert g["deadline"] == later(20)
+
+
+def test_пока_второй_не_сел_часы_не_идут():
+    g = ck.new_game(id=1)
+    ck.take_turn(g, user(1), sq("c3"), private=False, now=T0)
+    ck.take_turn(g, user(1), sq("d4"), private=False, now=later(5))
+    assert g["turn"] == "b" and g["deadline"] is None
+
+
+def test_второй_сел_и_у_него_свои_двадцать_секунд():
+    g = seated()
+    assert g["b_id"] == 2 and g["deadline"] == later(23)
+
+
+def test_выбор_шашки_часы_не_сбрасывает():
+    g = seated()
+    ck.take_turn(g, user(2), sq("f6"), private=False, now=later(10))
+    assert g["deadline"] == later(23)
+
+
+def test_ход_сделан_часы_у_соперника():
+    g = seated()
+    ck.take_turn(g, user(2), sq("e5"), private=False, now=later(10))
+    assert g["turn"] == "w" and g["deadline"] == later(30)
+
+
+def test_не_успел_проиграл():
+    g = seated()
+    assert ck.flag(g, later(22)) is False
+    assert ck.flag(g, later(23)) is True
+    assert g["finished"] and g["result"] == "w" and g["timeout"]
+    assert "вышло время" in ck.caption(g)
+
+
+def test_нажатие_после_срока_не_ходит_а_заканчивает_партию():
+    """Часы живут в памяти: после перезапуска их могло не быть, и первым
+    о просрочке узнаёт нажатие."""
+    g = seated()
+    done, why = ck.take_turn(g, user(2), sq("f6"), private=False, now=later(40))
+    assert done and "Время" in why and g["result"] == "w"
+
+
+def test_в_личке_часов_нет():
+    g = ck.new_game(id=1)
+    ck.take_turn(g, user(1), sq("c3"), private=True, now=T0)
+    ck.take_turn(g, user(1), sq("d4"), private=True, now=T0)
+    assert g["deadline"] is None
+
+
+def test_подпись_показывает_сколько_осталось():
+    g = seated()
+    assert "20 секунд" in ck.caption(g, now=later(4))
+    assert "Осталось 10 с" in ck.caption(g, now=later(13))
+    assert "Осталось 5 с" in ck.caption(g, now=later(18))
+
+
+def test_сдался_часы_остановились():
+    g = seated()
+    ck.resign(g, user(2), private=False)
+    assert g["deadline"] is None
+
+
+def test_часы_сами_ставят_флажок_и_перерисовывают(monkeypatch):
+    import asyncio
+    g = seated()
+    g["deadline"] = ck.utcnow() - timedelta(seconds=1)
+    g["chat_id"], g["msg_id"] = 10, 20
+    stored, drawn = {}, []
+
+    async def load(game_id=None, inline_id=None):
+        return dict(g)
+
+    async def save(x):
+        stored.update(x)
+        return True
+
+    async def redraw(bot, x):
+        drawn.append(x["finished"])
+
+    monkeypatch.setattr(ck, "load", load)
+    monkeypatch.setattr(ck, "save", save)
+    monkeypatch.setattr(ck, "redraw", redraw)
+    asyncio.run(ck.watch(None, 1, g["deadline"]))
+    assert stored["timeout"] and stored["result"] == "w"
+    assert drawn[-1] is True
+
+
+def test_устаревшие_часы_молчат(monkeypatch):
+    """Ход сделан — у доски новый срок, старые часы уходят тихо."""
+    import asyncio
+    g = seated()
+    old = ck.utcnow() - timedelta(seconds=1)
+    g["deadline"] = ck.utcnow() + timedelta(seconds=20)
+
+    async def load(game_id=None, inline_id=None):
+        return dict(g)
+
+    async def boom(*a, **k):
+        raise AssertionError("не должны были трогать доску")
+
+    monkeypatch.setattr(ck, "load", load)
+    monkeypatch.setattr(ck, "save", boom)
+    monkeypatch.setattr(ck, "redraw", boom)
+    asyncio.run(ck.watch(None, 1, old))

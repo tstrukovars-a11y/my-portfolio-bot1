@@ -798,6 +798,7 @@ async def main():
     asyncio.create_task(checklist.scheduler(bot))
     asyncio.create_task(bills.scheduler(bot))
     asyncio.create_task(timed.scheduler(bot))
+    asyncio.create_task(checkers.resume(bot))
 
     # Меню собирается синхронно и в базу сходить не может, поэтому ссылку на
     # канал подкладываем один раз при старте.

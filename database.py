@@ -1168,6 +1168,10 @@ async def init_db():
             finished BOOLEAN DEFAULT FALSE, result TEXT,
             resigned BOOLEAN DEFAULT FALSE,
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)""")
+        for column in ("deadline TIMESTAMP", "timeout BOOLEAN DEFAULT FALSE",
+                       "msg_id BIGINT"):
+            await conn.execute(f"ALTER TABLE {SCHEMA}.checkers_games "
+                               f"ADD COLUMN IF NOT EXISTS {column}")
 
         # 21д. Что человек уже видел в языковых уроках. Сила карточки
         # растёт от верных ответов и падает от ошибок — по ней урок

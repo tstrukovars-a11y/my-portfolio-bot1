@@ -17,10 +17,22 @@
 #    Если после взятия дамка может встать на поле, откуда бьёт дальше, —
 #    она обязана встать туда.
 #
+# ТАЙМЕР — 20 секунд на ход, включая весь бой одной шашкой. Не успел —
+# проиграл: пропустить ход в шашках нельзя, иначе пришлось бы
+# придумывать новые правила. Таймер идёт только когда за доской двое
+# живых игроков: в личке человек ходит за обоих и играет сам с собой, а
+# пока второй не сел, наказывать некого. Отсчёт виден в подписи: в
+# начале хода «20 с», потом сообщение правится на 10 и на 5 секундах.
+# Чаще нельзя — Телеграм ограничивает правки, а в группе может идти не
+# одна партия.
+#
 # Поле — строка из 64 знаков, сверху вниз, слева направо. Белые внизу:
 # так их видят оба игрока, перевернуть доску в общем сообщении нельзя.
+import asyncio
 import html
 import logging
+import math
+from datetime import datetime, timedelta, timezone
 
 from aiogram import Router, F, Bot
 from aiogram.types import (Message, CallbackQuery, InlineKeyboardMarkup,
@@ -57,6 +69,8 @@ DIRS = ((-1, -1), (-1, 1), (1, -1), (1, 1))
 FORWARD = {WHITE: -1, BLACK: 1}
 LAST_ROW = {WHITE: 0, BLACK: 7}
 QUIET_DRAW = 30         # 15 ходов каждой стороны одними дамками без взятий
+MOVE_SECONDS = 20
+WARN_AT = (10, 5)       # на скольких секундах до конца перерисовать подпись
 
 
 # =====================================================================
@@ -264,7 +278,8 @@ def press(g: dict, cell: int):
 def new_game(**extra) -> dict:
     g = {"board": start_board(), "turn": WHITE, "sel": -1, "chain": False,
          "quiet": 0, "finished": False, "result": None,
-         "w_id": None, "w_name": None, "b_id": None, "b_name": None}
+         "w_id": None, "w_name": None, "b_id": None, "b_name": None,
+         "deadline": None, "timeout": False}
     g.update(extra)
     return g
 
@@ -313,7 +328,7 @@ def _who(g: dict) -> str:
     return f"{FACE['w']} {w}   {FACE['b']} {b}"
 
 
-def caption(g: dict = None) -> str:
+def caption(g: dict = None, now: datetime = None) -> str:
     g = g or new_game()
     board = g["board"]
     lines = [f"{FACE['w']}{FACE['b']} <b>Шашки</b>", "", _who(g),
@@ -326,6 +341,7 @@ def caption(g: dict = None) -> str:
         else:
             name = g.get(f"{result}_name") or SIDE_NAME[result].capitalize()
             how = (" — соперник сдался" if g.get("resigned")
+                   else " — у соперника вышло время" if g.get("timeout")
                    else "" if not count(board, other(result))
                    else " — соперник заперт, ходить некуда")
             lines.append(f"🏆 Выиграл {FACE[result]} {html.escape(name)}{how}")
@@ -333,6 +349,9 @@ def caption(g: dict = None) -> str:
         lines.append("Белые ходят первыми. Нажмите белую шашку — станете белыми.")
     elif g.get("chain"):
         lines.append("Бой не окончен — бейте дальше той же шашкой.")
+        clock = clock_line(g, now)
+        if clock:
+            lines.append(clock)
     else:
         side = g["turn"]
         seat = g.get(f"{side}_id")
@@ -341,6 +360,9 @@ def caption(g: dict = None) -> str:
                         else " — второй игрок, нажмите чёрную шашку"))
         if must_capture(board, side):
             lines.append("Есть взятие — бить обязательно.")
+    clock = clock_line(g, now)
+    if clock:
+        lines.append(clock)
     lines += ["", "<i>Нажмите шашку, потом зелёную клетку. "
                   f"{FACE['W']}{FACE['B']} — дамки.</i>"]
     return "\n".join(lines)
@@ -376,8 +398,50 @@ def _name(user) -> str:
     return name[:32]
 
 
-def take_turn(g: dict, user, cell: int, private: bool):
-    """Одно нажатие целиком: права, ход, место за доской."""
+def utcnow() -> datetime:
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+def seconds_left(g: dict, now: datetime = None):
+    if not g.get("deadline") or g.get("finished"):
+        return None
+    left = (g["deadline"] - (now or utcnow())).total_seconds()
+    return max(0, math.ceil(left))
+
+
+def clock_line(g: dict, now: datetime = None) -> str:
+    left = seconds_left(g, now)
+    if left is None:
+        return ""
+    if left > WARN_AT[0]:
+        return f"⏱ {MOVE_SECONDS} секунд на ход"
+    return f"⏱ Осталось {left} с"
+
+
+def arm(g: dict, now: datetime, private: bool):
+    """Завести часы на ход — если за доской есть кого торопить."""
+    side = g["turn"]
+    if g.get("finished") or private or not g.get(f"{side}_id"):
+        g["deadline"] = None
+    else:
+        g["deadline"] = now + timedelta(seconds=MOVE_SECONDS)
+
+
+def flag(g: dict, now: datetime) -> bool:
+    """Время вышло — тот, чей ход, проиграл. True, если так и случилось."""
+    if g.get("finished") or not g.get("deadline") or now < g["deadline"]:
+        return False
+    g.update(finished=True, result=other(g["turn"]), timeout=True,
+             deadline=None, sel=-1, chain=False)
+    g["board"] = g["board"].replace(TAKEN, EMPTY)
+    return True
+
+
+def take_turn(g: dict, user, cell: int, private: bool, now: datetime = None):
+    """Одно нажатие целиком: часы, права, ход, место за доской."""
+    now = now or utcnow()
+    if flag(g, now):
+        return True, "Время на ход вышло"
     if not dark(cell):
         return False, ""
     allowed, why = may_press(g, user.id, private)
@@ -385,8 +449,14 @@ def take_turn(g: dict, user, cell: int, private: bool):
         return False, why
     side = g["turn"]
     done, why = press(g, cell)
-    if done and not private and not g.get(f"{side}_id"):
+    if not done:
+        return done, why
+    if not private and not g.get(f"{side}_id"):
         g[f"{side}_id"], g[f"{side}_name"] = user.id, _name(user)
+    # Часы заводятся заново, только когда сменилась очередь или игрок
+    # только что сел. Выбор шашки и бой той же шашкой — один ход.
+    if g["turn"] != side or g.get("finished") or not g.get("deadline"):
+        arm(g, now, private)
     return done, why
 
 
@@ -401,7 +471,8 @@ def resign(g: dict, user, private: bool):
         loser = BLACK
     else:
         return False, "Сдаться может только игрок"
-    g.update(finished=True, result=other(loser), resigned=True, sel=-1, chain=False)
+    g.update(finished=True, result=other(loser), resigned=True, sel=-1,
+             chain=False, deadline=None)
     return True, ""
 
 
@@ -410,7 +481,12 @@ def resign(g: dict, user, private: bool):
 # =====================================================================
 
 FIELDS = ("id, chat_id, inline_id, board, turn, sel, chain, quiet, "
-          "w_id, w_name, b_id, b_name, finished, result, resigned")
+          "w_id, w_name, b_id, b_name, finished, result, resigned, "
+          "deadline, timeout, msg_id")
+
+# Часы появились позже доски: старые таблицы дополняются при старте.
+NEW_COLUMNS = ("deadline TIMESTAMP", "timeout BOOLEAN DEFAULT FALSE",
+               "msg_id BIGINT")
 
 
 async def ensure_table():
@@ -428,6 +504,10 @@ async def ensure_table():
             finished BOOLEAN DEFAULT FALSE, result TEXT,
             resigned BOOLEAN DEFAULT FALSE,
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)""")
+        for column in NEW_COLUMNS:
+            await conn.execute(
+                f"ALTER TABLE {database.SCHEMA}.checkers_games "
+                f"ADD COLUMN IF NOT EXISTS {column}")
 
 
 async def create(chat_id: int = None, inline_id: str = None):
@@ -471,12 +551,14 @@ async def save(g: dict) -> bool:
                 f"""UPDATE {database.SCHEMA}.checkers_games
                     SET board=$1, turn=$2, sel=$3, chain=$4, quiet=$5,
                         w_id=$6, w_name=$7, b_id=$8, b_name=$9,
-                        finished=$10, result=$11, resigned=$12
-                    WHERE id=$13""",
+                        finished=$10, result=$11, resigned=$12,
+                        deadline=$13, timeout=$14, msg_id=$15
+                    WHERE id=$16""",
                 g["board"], g["turn"], g.get("sel", -1), bool(g.get("chain")),
                 g.get("quiet", 0), g.get("w_id"), g.get("w_name"),
                 g.get("b_id"), g.get("b_name"), bool(g.get("finished")),
-                g.get("result"), bool(g.get("resigned")), g["id"])
+                g.get("result"), bool(g.get("resigned")), g.get("deadline"),
+                bool(g.get("timeout")), g.get("msg_id"), g["id"])
         return True
     except Exception as e:
         logging.error(f"Шашки: ход не сохранился: {e}")
@@ -486,6 +568,67 @@ async def save(g: dict) -> bool:
 # =====================================================================
 # ТЕЛЕГРАМ
 # =====================================================================
+
+async def redraw(bot: Bot, g: dict):
+    """Перерисовать доску там, где она висит: в чате или в чужом чате."""
+    inline = bool(g.get("inline_id"))
+    markup = keyboard(g, inline=inline)
+    await _finish_row(g, markup)
+    try:
+        if inline:
+            await bot.edit_message_text(inline_message_id=g["inline_id"],
+                                        text=caption(g), reply_markup=markup)
+        elif g.get("chat_id") and g.get("msg_id"):
+            await bot.edit_message_text(chat_id=g["chat_id"], message_id=g["msg_id"],
+                                        text=caption(g), reply_markup=markup)
+    except Exception as e:
+        logging.info(f"Шашки: часы не перерисовались: {e}")
+
+
+async def watch(bot: Bot, game_id: int, deadline: datetime):
+    """Часы одного хода: правка подписи на 10 и 5 секундах, потом флажок.
+
+    Каждый раз доска перечитывается: если ход уже сделан, у неё другой
+    срок — и эти часы молча уходят, их место заняли новые.
+    """
+    for mark in WARN_AT + (0,):
+        wait = (deadline - timedelta(seconds=mark) - utcnow()).total_seconds()
+        if wait > 0:
+            await asyncio.sleep(wait)
+        g = await load(game_id=game_id)
+        if not g or g.get("finished") or g.get("deadline") != deadline:
+            return
+        if mark == 0:
+            if flag(g, utcnow()) and await save(g):
+                await redraw(bot, g)
+            return
+        await redraw(bot, g)
+
+
+def start_clock(bot: Bot, g: dict, before):
+    if g.get("deadline") and g["deadline"] != before:
+        asyncio.create_task(watch(bot, g["id"], g["deadline"]))
+
+
+async def resume(bot: Bot):
+    """После перезапуска — снова завести часы у идущих партий.
+
+    Часы живут в памяти процесса; без этого деплой посреди партии
+    оставил бы ход без срока, а тот, кто думает, — без проигрыша.
+    """
+    await asyncio.sleep(5)
+    try:
+        await ensure_table()
+        pool = await database.get_pool()
+        async with pool.acquire() as conn:
+            rows = await conn.fetch(
+                f"SELECT id, deadline FROM {database.SCHEMA}.checkers_games "
+                f"WHERE NOT finished AND deadline IS NOT NULL")
+        for row in rows:
+            asyncio.create_task(watch(bot, row["id"], row["deadline"]))
+    except Exception as e:
+        logging.warning(f"Шашки: часы после перезапуска не завелись: {e}")
+
 
 PRIVATE_TAIL = ("\n\n<i>Здесь вы ходите за обоих. Чтобы сыграть с живым "
                 "соперником — кнопка ниже или /шашки в группе.</i>")
@@ -502,7 +645,10 @@ async def _open(target, chat_id: int, private: bool):
         import xo
         markup.inline_keyboard.append(xo.invite_row())
         tail = PRIVATE_TAIL
-    await target.answer(caption(g) + tail, reply_markup=markup)
+    sent = await target.answer(caption(g) + tail, reply_markup=markup)
+    # Номер сообщения нужен часам: они правят доску без нажатия.
+    g["msg_id"] = sent.message_id
+    await save(g)
 
 
 @router.message(F.text.regexp(r"^/(шашки|checkers|shashki)(@\w+)?(\s|$)"))
@@ -533,7 +679,7 @@ async def _finish_row(g: dict, markup: InlineKeyboardMarkup):
 
 
 @router.callback_query(F.data.regexp(r"^ck_\d+_(\d+|r)$"))
-async def move(call: CallbackQuery):
+async def move(call: CallbackQuery, bot: Bot):
     _, raw_id, what = call.data.split("_")
     g = await load(game_id=int(raw_id))
     if not g:
@@ -541,6 +687,8 @@ async def move(call: CallbackQuery):
                           show_alert=True)
         return
     private = call.message.chat.type == "private"
+    g["msg_id"] = call.message.message_id
+    before = g.get("deadline")
     if what == "r":
         done, why = resign(g, call.from_user, private)
     else:
@@ -551,6 +699,7 @@ async def move(call: CallbackQuery):
     if not await save(g):
         await call.answer("Ход не сохранился, нажмите ещё раз", show_alert=True)
         return
+    start_clock(bot, g, before)
     markup = keyboard(g)
     await _finish_row(g, markup)
     text = caption(g) + (PRIVATE_TAIL if private and not g.get("finished") else "")
@@ -570,6 +719,7 @@ async def inline_move(call: CallbackQuery, bot: Bot):
         await call.answer("Доска не создалась — попробуйте ещё раз", show_alert=True)
         return
     what = call.data.split("_")[1]
+    before = g.get("deadline")
     if what == "r":
         done, why = resign(g, call.from_user, private=False)
     else:
@@ -580,6 +730,7 @@ async def inline_move(call: CallbackQuery, bot: Bot):
     if not await save(g):
         await call.answer("Ход не сохранился, нажмите ещё раз", show_alert=True)
         return
+    start_clock(bot, g, before)
     markup = keyboard(g, inline=True)
     await _finish_row(g, markup)
     try:
