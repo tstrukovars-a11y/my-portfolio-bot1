@@ -110,3 +110,13 @@ def test_кнопкой_раздел_выпускается_и_на_паузе(s
     result = run(digest.publish_slot(object(), force="travel"))
     assert result == "канал не задан", result
     assert seen == {}
+
+
+def test_в_субботу_два_раздела_не_встают_на_один_час():
+    """Самый поздний невышедший слот один, и при совпадении времени
+    второй весь день теряет очередь первому."""
+    from datetime import datetime
+    for day in (datetime(2026, 12, 19), datetime(2026, 12, 20)):   # сб, вс
+        times = [digest._slot_at(at, slot, day)
+                 for at, slot, _ in digest.SCHEDULE]
+        assert len(times) == len(set(times)), f"совпали часы: {day:%a}"
