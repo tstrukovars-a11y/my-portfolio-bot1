@@ -266,6 +266,7 @@ def test_молчащий_раздел_не_остаётся_незамечен�
     """«Задача дня не вышла» — а причина лежала в настройке, куда надо
     пойти и открыть. Со стороны это неотличимо от поломки."""
     import inspect
+    import digest
     body = inspect.getsource(digest.publish_slot)
     assert "_tell_owner_silent" in body
     assert "was != f\"{day}|{result}\"" in body, \
