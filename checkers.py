@@ -17,14 +17,16 @@
 #    Если после взятия дамка может встать на поле, откуда бьёт дальше, —
 #    она обязана встать туда.
 #
-# ТАЙМЕР — 20 секунд на ход, включая весь бой одной шашкой. Не успел —
-# проиграл: пропустить ход в шашках нельзя, иначе пришлось бы
-# придумывать новые правила. Таймер идёт только когда за доской двое
-# живых игроков: в личке человек ходит за обоих и играет сам с собой, а
-# пока второй не сел, наказывать некого. Отсчёт виден в подписи: в
-# начале хода «20 с», потом сообщение правится на 10 и на 5 секундах.
-# Чаще нельзя — Телеграм ограничивает правки, а в группе может идти не
-# одна партия.
+# ЧАСЫ — как шахматные: у каждого 10 минут на всю партию, и тикают они
+# только в свой ход. Сходил — твои часы встали с тем, что осталось,
+# пошли часы соперника. Кончилось время — проиграл. Бой одной шашкой и
+# выбор шашки — один ход.
+#
+# Часы идут, только когда за доской двое живых игроков: в личке человек
+# ходит за обоих и играет сам с собой, а пока второй не сел, торопить
+# некого. Секунды сами в сообщении не бегут — Телеграм ограничивает
+# правки, — поэтому время обновляется при каждом ходе и ещё на минуте,
+# 30 и 10 секундах до конца у того, кто думает.
 #
 # Поле — строка из 64 знаков, сверху вниз, слева направо. Белые внизу:
 # так их видят оба игрока, перевернуть доску в общем сообщении нельзя.
@@ -69,8 +71,8 @@ DIRS = ((-1, -1), (-1, 1), (1, -1), (1, 1))
 FORWARD = {WHITE: -1, BLACK: 1}
 LAST_ROW = {WHITE: 0, BLACK: 7}
 QUIET_DRAW = 30         # 15 ходов каждой стороны одними дамками без взятий
-MOVE_SECONDS = 20
-WARN_AT = (10, 5)       # на скольких секундах до конца перерисовать подпись
+GAME_SECONDS = 10 * 60
+WARN_AT = (60, 30, 10)  # на скольких секундах до конца перерисовать подпись
 
 
 # =====================================================================
@@ -279,7 +281,8 @@ def new_game(**extra) -> dict:
     g = {"board": start_board(), "turn": WHITE, "sel": -1, "chain": False,
          "quiet": 0, "finished": False, "result": None,
          "w_id": None, "w_name": None, "b_id": None, "b_name": None,
-         "deadline": None, "timeout": False}
+         "deadline": None, "timeout": False,
+         "w_left": GAME_SECONDS, "b_left": GAME_SECONDS}
     g.update(extra)
     return g
 
@@ -349,9 +352,6 @@ def caption(g: dict = None, now: datetime = None) -> str:
         lines.append("Белые ходят первыми. Нажмите белую шашку — станете белыми.")
     elif g.get("chain"):
         lines.append("Бой не окончен — бейте дальше той же шашкой.")
-        clock = clock_line(g, now)
-        if clock:
-            lines.append(clock)
     else:
         side = g["turn"]
         seat = g.get(f"{side}_id")
@@ -362,7 +362,7 @@ def caption(g: dict = None, now: datetime = None) -> str:
             lines.append("Есть взятие — бить обязательно.")
     clock = clock_line(g, now)
     if clock:
-        lines.append(clock)
+        lines += ["", clock]
     lines += ["", "<i>Нажмите шашку, потом зелёную клетку. "
                   f"{FACE['W']}{FACE['B']} — дамки.</i>"]
     return "\n".join(lines)
@@ -402,35 +402,59 @@ def utcnow() -> datetime:
     return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
-def seconds_left(g: dict, now: datetime = None):
-    if not g.get("deadline") or g.get("finished"):
-        return None
-    left = (g["deadline"] - (now or utcnow())).total_seconds()
-    return max(0, math.ceil(left))
+def bank(g: dict, side: str) -> float:
+    """Сколько у стороны было на начало её хода."""
+    left = g.get(f"{side}_left")
+    return GAME_SECONDS if left is None else float(left)
+
+
+def remaining(g: dict, side: str, now: datetime = None) -> float:
+    """Сколько у стороны сейчас: у думающего — до срока, у другого — запас."""
+    if side == g["turn"] and g.get("deadline") and not g.get("finished"):
+        return max(0.0, (g["deadline"] - (now or utcnow())).total_seconds())
+    return bank(g, side)
+
+
+def mmss(seconds: float) -> str:
+    seconds = max(0, math.ceil(seconds))
+    return f"{seconds // 60}:{seconds % 60:02d}"
 
 
 def clock_line(g: dict, now: datetime = None) -> str:
-    left = seconds_left(g, now)
-    if left is None:
+    """⏱ ⚪ 9:41 ◀   ⚫ 10:00 — у чьих часов стрелка, тот и думает."""
+    private = (g.get("chat_id") or 0) > 0
+    if private or not (g.get("w_id") or g.get("b_id")):
         return ""
-    if left > WARN_AT[0]:
-        return f"⏱ {MOVE_SECONDS} секунд на ход"
-    return f"⏱ Осталось {left} с"
+    parts = []
+    for side in (WHITE, BLACK):
+        running = (side == g["turn"] and g.get("deadline")
+                   and not g.get("finished"))
+        parts.append(f"{FACE[side]} {mmss(remaining(g, side, now))}"
+                     + (" ◀" if running else ""))
+    return "⏱ " + "   ".join(parts)
 
 
 def arm(g: dict, now: datetime, private: bool):
-    """Завести часы на ход — если за доской есть кого торопить."""
+    """Пустить часы того, чей ход, — если за доской есть кого торопить."""
     side = g["turn"]
     if g.get("finished") or private or not g.get(f"{side}_id"):
         g["deadline"] = None
     else:
-        g["deadline"] = now + timedelta(seconds=MOVE_SECONDS)
+        g["deadline"] = now + timedelta(seconds=bank(g, side))
+
+
+def stop(g: dict, side: str, now: datetime):
+    """Остановить часы стороны: остаток уходит в её запас."""
+    if g.get("deadline"):
+        g[f"{side}_left"] = max(0.0, (g["deadline"] - now).total_seconds())
+    g["deadline"] = None
 
 
 def flag(g: dict, now: datetime) -> bool:
     """Время вышло — тот, чей ход, проиграл. True, если так и случилось."""
     if g.get("finished") or not g.get("deadline") or now < g["deadline"]:
         return False
+    g[f"{g['turn']}_left"] = 0
     g.update(finished=True, result=other(g["turn"]), timeout=True,
              deadline=None, sel=-1, chain=False)
     g["board"] = g["board"].replace(TAKEN, EMPTY)
@@ -453,14 +477,17 @@ def take_turn(g: dict, user, cell: int, private: bool, now: datetime = None):
         return done, why
     if not private and not g.get(f"{side}_id"):
         g[f"{side}_id"], g[f"{side}_name"] = user.id, _name(user)
-    # Часы заводятся заново, только когда сменилась очередь или игрок
-    # только что сел. Выбор шашки и бой той же шашкой — один ход.
-    if g["turn"] != side or g.get("finished") or not g.get("deadline"):
+    # Выбор шашки и бой той же шашкой — один ход: часы идут как шли.
+    # Сменилась очередь — свои встали, пошли чужие. Только сел — пошли.
+    if g["turn"] != side or g.get("finished"):
+        stop(g, side, now)
+        arm(g, now, private)
+    elif not g.get("deadline"):
         arm(g, now, private)
     return done, why
 
 
-def resign(g: dict, user, private: bool):
+def resign(g: dict, user, private: bool, now: datetime = None):
     if g.get("finished"):
         return False, "Партия уже закончена"
     if private:
@@ -471,8 +498,9 @@ def resign(g: dict, user, private: bool):
         loser = BLACK
     else:
         return False, "Сдаться может только игрок"
+    stop(g, g["turn"], now or utcnow())
     g.update(finished=True, result=other(loser), resigned=True, sel=-1,
-             chain=False, deadline=None)
+             chain=False)
     return True, ""
 
 
@@ -482,11 +510,12 @@ def resign(g: dict, user, private: bool):
 
 FIELDS = ("id, chat_id, inline_id, board, turn, sel, chain, quiet, "
           "w_id, w_name, b_id, b_name, finished, result, resigned, "
-          "deadline, timeout, msg_id")
+          "deadline, timeout, msg_id, w_left, b_left")
 
 # Часы появились позже доски: старые таблицы дополняются при старте.
 NEW_COLUMNS = ("deadline TIMESTAMP", "timeout BOOLEAN DEFAULT FALSE",
-               "msg_id BIGINT")
+               "msg_id BIGINT", f"w_left REAL DEFAULT {GAME_SECONDS}",
+               f"b_left REAL DEFAULT {GAME_SECONDS}")
 
 
 async def ensure_table():
@@ -552,13 +581,15 @@ async def save(g: dict) -> bool:
                     SET board=$1, turn=$2, sel=$3, chain=$4, quiet=$5,
                         w_id=$6, w_name=$7, b_id=$8, b_name=$9,
                         finished=$10, result=$11, resigned=$12,
-                        deadline=$13, timeout=$14, msg_id=$15
-                    WHERE id=$16""",
+                        deadline=$13, timeout=$14, msg_id=$15,
+                        w_left=$16, b_left=$17
+                    WHERE id=$18""",
                 g["board"], g["turn"], g.get("sel", -1), bool(g.get("chain")),
                 g.get("quiet", 0), g.get("w_id"), g.get("w_name"),
                 g.get("b_id"), g.get("b_name"), bool(g.get("finished")),
                 g.get("result"), bool(g.get("resigned")), g.get("deadline"),
-                bool(g.get("timeout")), g.get("msg_id"), g["id"])
+                bool(g.get("timeout")), g.get("msg_id"),
+                bank(g, WHITE), bank(g, BLACK), g["id"])
         return True
     except Exception as e:
         logging.error(f"Шашки: ход не сохранился: {e}")
@@ -593,6 +624,8 @@ async def watch(bot: Bot, game_id: int, deadline: datetime):
     """
     for mark in WARN_AT + (0,):
         wait = (deadline - timedelta(seconds=mark) - utcnow()).total_seconds()
+        if wait < 0 and mark:
+            continue        # эта отметка уже позади: у игрока меньше минуты
         if wait > 0:
             await asyncio.sleep(wait)
         g = await load(game_id=game_id)

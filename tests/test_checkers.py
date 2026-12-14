@@ -192,11 +192,12 @@ def test_доска_в_шахматном_порядке_и_ходы_зелён�
 
 
 
-# --- часы: 20 секунд на ход -------------------------------------------
+# --- часы: по 10 минут на партию каждому ---------------------------
 
 from datetime import datetime, timedelta
 
 T0 = datetime(2026, 12, 14, 12, 0, 0)
+TEN = ck.GAME_SECONDS
 
 
 def later(sec):
@@ -204,49 +205,62 @@ def later(sec):
 
 
 def seated():
-    """Двое за доской, белые сделали первый ход, ходят чёрные."""
+    """Белые сели в 0 с и сходили на 4-й секунде, чёрные сели на 10-й."""
     g = ck.new_game(id=1)
     ck.take_turn(g, user(1, "Аня"), sq("c3"), private=False, now=T0)
-    ck.take_turn(g, user(1, "Аня"), sq("d4"), private=False, now=T0)
-    ck.take_turn(g, user(2, "Борис"), sq("f6"), private=False, now=later(3))
+    ck.take_turn(g, user(1, "Аня"), sq("d4"), private=False, now=later(4))
+    ck.take_turn(g, user(2, "Борис"), sq("f6"), private=False, now=later(10))
     return g
 
 
-def test_часы_пошли_когда_белые_сели_за_доску():
+def test_у_каждого_по_десять_минут():
+    assert TEN == 600
+    g = ck.new_game(id=1)
+    assert ck.bank(g, "w") == ck.bank(g, "b") == 600
+
+
+def test_часы_белых_пошли_когда_белые_сели():
     g = ck.new_game(id=1)
     ck.take_turn(g, user(1), sq("c3"), private=False, now=T0)
-    assert g["deadline"] == later(20)
+    assert g["deadline"] == later(600)
 
 
-def test_пока_второй_не_сел_часы_не_идут():
+def test_сходил_и_время_ушло_только_у_него():
+    g = seated()
+    assert g["w_left"] == 596
+    assert ck.bank(g, "b") == 600
+    assert g["deadline"] == later(610)
+
+
+def test_пока_второй_не_сел_часы_чёрных_стоят():
     g = ck.new_game(id=1)
     ck.take_turn(g, user(1), sq("c3"), private=False, now=T0)
     ck.take_turn(g, user(1), sq("d4"), private=False, now=later(5))
     assert g["turn"] == "b" and g["deadline"] is None
 
 
-def test_второй_сел_и_у_него_свои_двадцать_секунд():
+def test_время_копится_от_хода_к_ходу():
     g = seated()
-    assert g["b_id"] == 2 and g["deadline"] == later(23)
+    ck.take_turn(g, user(2), sq("e5"), private=False, now=later(70))   # чёрные думали 60 с
+    assert g["b_left"] == 540
+    ck.take_turn(g, user(1), sq("d4"), private=False, now=later(80))
+    ck.take_turn(g, user(1), sq("f6"), private=False, now=later(100))  # белые бьют, думали 30 с
+    assert g["w_left"] == 566
+    assert g["deadline"] == later(100 + 540)
 
 
-def test_выбор_шашки_часы_не_сбрасывает():
+def test_выбор_шашки_часы_не_останавливает():
     g = seated()
-    ck.take_turn(g, user(2), sq("f6"), private=False, now=later(10))
-    assert g["deadline"] == later(23)
+    ck.take_turn(g, user(2), sq("f6"), private=False, now=later(30))
+    assert g["deadline"] == later(610)
 
 
-def test_ход_сделан_часы_у_соперника():
+def test_кончилось_время_проиграл():
     g = seated()
-    ck.take_turn(g, user(2), sq("e5"), private=False, now=later(10))
-    assert g["turn"] == "w" and g["deadline"] == later(30)
-
-
-def test_не_успел_проиграл():
-    g = seated()
-    assert ck.flag(g, later(22)) is False
-    assert ck.flag(g, later(23)) is True
+    assert ck.flag(g, later(609)) is False
+    assert ck.flag(g, later(610)) is True
     assert g["finished"] and g["result"] == "w" and g["timeout"]
+    assert g["b_left"] == 0
     assert "вышло время" in ck.caption(g)
 
 
@@ -254,35 +268,35 @@ def test_нажатие_после_срока_не_ходит_а_заканчи�
     """Часы живут в памяти: после перезапуска их могло не быть, и первым
     о просрочке узнаёт нажатие."""
     g = seated()
-    done, why = ck.take_turn(g, user(2), sq("f6"), private=False, now=later(40))
+    done, why = ck.take_turn(g, user(2), sq("f6"), private=False, now=later(700))
     assert done and "Время" in why and g["result"] == "w"
 
 
 def test_в_личке_часов_нет():
-    g = ck.new_game(id=1)
+    g = ck.new_game(id=1, chat_id=555)
     ck.take_turn(g, user(1), sq("c3"), private=True, now=T0)
     ck.take_turn(g, user(1), sq("d4"), private=True, now=T0)
     assert g["deadline"] is None
+    assert "⏱" not in ck.caption(g)
 
 
-def test_подпись_показывает_сколько_осталось():
+def test_в_подписи_часы_обоих_и_стрелка_у_думающего():
     g = seated()
-    assert "20 секунд" in ck.caption(g, now=later(4))
-    assert "Осталось 10 с" in ck.caption(g, now=later(13))
-    assert "Осталось 5 с" in ck.caption(g, now=later(18))
+    text = ck.caption(g, now=later(40))
+    assert "⚪ 9:56" in text and "⚫ 9:30 ◀" in text
 
 
-def test_сдался_часы_остановились():
+def test_сдался_часы_встали():
     g = seated()
-    ck.resign(g, user(2), private=False)
-    assert g["deadline"] is None
+    ck.resign(g, user(2), private=False, now=later(20))
+    assert g["deadline"] is None and g["b_left"] == 590
 
 
 def test_часы_сами_ставят_флажок_и_перерисовывают(monkeypatch):
     import asyncio
     g = seated()
     g["deadline"] = ck.utcnow() - timedelta(seconds=1)
-    g["chat_id"], g["msg_id"] = 10, 20
+    g["chat_id"], g["msg_id"] = -10, 20
     stored, drawn = {}, []
 
     async def load(game_id=None, inline_id=None):
@@ -300,7 +314,7 @@ def test_часы_сами_ставят_флажок_и_перерисовыва
     monkeypatch.setattr(ck, "redraw", redraw)
     asyncio.run(ck.watch(None, 1, g["deadline"]))
     assert stored["timeout"] and stored["result"] == "w"
-    assert drawn[-1] is True
+    assert drawn == [True], "пропущенные отметки не перерисовываются по три раза"
 
 
 def test_устаревшие_часы_молчат(monkeypatch):
@@ -308,7 +322,7 @@ def test_устаревшие_часы_молчат(monkeypatch):
     import asyncio
     g = seated()
     old = ck.utcnow() - timedelta(seconds=1)
-    g["deadline"] = ck.utcnow() + timedelta(seconds=20)
+    g["deadline"] = ck.utcnow() + timedelta(seconds=300)
 
     async def load(game_id=None, inline_id=None):
         return dict(g)

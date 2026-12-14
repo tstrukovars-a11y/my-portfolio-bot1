@@ -1169,7 +1169,8 @@ async def init_db():
             resigned BOOLEAN DEFAULT FALSE,
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)""")
         for column in ("deadline TIMESTAMP", "timeout BOOLEAN DEFAULT FALSE",
-                       "msg_id BIGINT"):
+                       "msg_id BIGINT", "w_left REAL DEFAULT 600",
+                       "b_left REAL DEFAULT 600"):
             await conn.execute(f"ALTER TABLE {SCHEMA}.checkers_games "
                                f"ADD COLUMN IF NOT EXISTS {column}")
 
