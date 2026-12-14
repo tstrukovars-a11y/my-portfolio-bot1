@@ -91,13 +91,15 @@ def test_inline_offers_all_three(settings):
 
     run(xo.offer_games(Query()))
     titles = [r.title for r in got["results"]]
-    assert len(titles) == 3
+    assert len(titles) == 4
+    assert any("Шашки" in t for t in titles)
     assert any("Розыгрыш" in t for t in titles)
     assert any("Все игры" in t for t in titles)
 
 
-def test_inline_without_bot_name_keeps_only_the_board(settings):
-    """Ссылка в никуда хуже отсутствующей карточки."""
+def test_inline_without_bot_name_keeps_only_the_boards(settings):
+    """Ссылка в никуда хуже отсутствующей карточки. Доски — крестики и
+    шашки — живут в самом сообщении, им имя бота не нужно."""
     import xo
 
     got = {}
@@ -107,7 +109,7 @@ def test_inline_without_bot_name_keeps_only_the_board(settings):
             got["results"] = results
 
     run(xo.offer_games(Query()))
-    assert len(got["results"]) == 1
+    assert [r.id for r in got["results"]] == ["xo", "checkers"]
 
 
 def test_rally_payload_opens_the_game():

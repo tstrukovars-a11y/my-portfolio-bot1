@@ -242,6 +242,15 @@ async def offer_games(query: InlineQuery):
             parse_mode="HTML"),
         reply_markup=keyboard(inline=True))]
 
+    import checkers
+    results.append(InlineQueryResultArticle(
+        id="checkers",
+        title="⚪⚫ Шашки",
+        description="Русские шашки на двоих прямо в этом чате",
+        input_message_content=InputTextMessageContent(
+            message_text=checkers.caption(), parse_mode="HTML"),
+        reply_markup=checkers.keyboard(inline=True)))
+
     if username:
         home = f"https://t.me/{username.lstrip('@')}"
         results.append(InlineQueryResultArticle(
@@ -261,11 +270,11 @@ async def offer_games(query: InlineQuery):
         results.append(InlineQueryResultArticle(
             id="games",
             title="🎮 Все игры",
-            description="Теннис, розыгрыш, гонка, крестики-нолики",
+            description="Теннис, розыгрыш, гонка, крестики-нолики, шашки",
             input_message_content=InputTextMessageContent(
                 message_text=(
                     "🎮 <b>Игры «Акцента»</b>\n\nТеннис, розыгрыш на корте, "
-                    "ночная гонка и крестики-нолики на двоих. Всё играется "
+                    "ночная гонка, крестики-нолики и шашки на двоих. Всё играется "
                     "прямо в Telegram, ставить ничего не нужно."),
                 parse_mode="HTML"),
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[[

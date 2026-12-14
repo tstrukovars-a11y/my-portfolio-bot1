@@ -1156,6 +1156,19 @@ async def init_db():
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         )""")
 
+        # 21г. Шашки — так же, как крестики: доска живёт в сообщении
+        # неделями и деплой посреди партии не должен её стирать.
+        await conn.execute(f"""
+        CREATE TABLE IF NOT EXISTS {SCHEMA}.checkers_games (
+            id SERIAL PRIMARY KEY,
+            chat_id BIGINT, inline_id TEXT,
+            board TEXT NOT NULL, turn TEXT NOT NULL DEFAULT 'w',
+            sel INT DEFAULT -1, chain BOOLEAN DEFAULT FALSE, quiet INT DEFAULT 0,
+            w_id BIGINT, w_name TEXT, b_id BIGINT, b_name TEXT,
+            finished BOOLEAN DEFAULT FALSE, result TEXT,
+            resigned BOOLEAN DEFAULT FALSE,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)""")
+
         # 21д. Что человек уже видел в языковых уроках. Сила карточки
         # растёт от верных ответов и падает от ошибок — по ней урок
         # решает, показывать слово как новое или как повторение.
@@ -3886,6 +3899,8 @@ PERSONAL_BY_COLUMN = (
 ANONYMISE = (
     ("xo_games", "x_id", "x_name"),
     ("xo_games", "o_id", "o_name"),
+    ("checkers_games", "w_id", "w_name"),
+    ("checkers_games", "b_id", "b_name"),
 )
 
 # Настройки с номером в ключе: место для погоды, ход урока, ступень языка.

@@ -100,6 +100,8 @@ async def start_game_block(call: CallbackQuery):
                     "fr": "🎾 Échange", "he": "🎾 חילופי חבטות"}
     xo_titles = {"ru": "⭕️✖️ Крестики-нолики", "en": "⭕️✖️ Tic-tac-toe",
                  "fr": "⭕️✖️ Morpion", "he": "⭕️✖️ איקס עיגול"}
+    ck_titles = {"ru": "⚪⚫ Шашки", "en": "⚪⚫ Checkers",
+                 "fr": "⚪⚫ Dames", "he": "⚪⚫ דמקה"}
     kb = InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text=t["btn_start"], callback_data="game_step1")],
         [InlineKeyboardButton(text=race_titles.get(lang, race_titles["en"]),
@@ -110,6 +112,8 @@ async def start_game_block(call: CallbackQuery):
                               callback_data="rally_open")],
         [InlineKeyboardButton(text=xo_titles.get(lang, xo_titles["en"]),
                               callback_data="xo_open")],
+        [InlineKeyboardButton(text=ck_titles.get(lang, ck_titles["en"]),
+                              callback_data="ck_open")],
         [InlineKeyboardButton(text=cartoon_titles.get(lang, cartoon_titles["en"]),
                               callback_data="cartoon_open")],
         [InlineKeyboardButton(text=chars_titles.get(lang, chars_titles["en"]),

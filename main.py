@@ -57,6 +57,7 @@ import invite_card
 import commands
 import content_plan
 import xo
+import checkers
 import rally
 import access
 import courses
@@ -737,6 +738,7 @@ async def main():
     dp.include_router(content_plan.router)
     dp.include_router(world.router)
     dp.include_router(xo.router)
+    dp.include_router(checkers.router)
     dp.include_router(rally.router)
     dp.include_router(lang.router)
     dp.include_router(lang_review.router)
