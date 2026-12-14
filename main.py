@@ -235,6 +235,41 @@ def make_handle_ping(bot: Bot, dp: Dispatcher):
                 f"Connection: close\r\n\r\n"
             ).encode('utf-8') + body_bytes
 
+        elif path.startswith("/webhook/") and method == "POST":
+            # Ёлка и парковка — свои боты в том же процессе, у каждого
+            # свой адрес и свой секрет (sidebots.py).
+            import sidebots
+            code = await sidebots.handle_webhook(path, headers, body)
+            reason = {200: "OK", 403: "Forbidden", 404: "Not Found"}.get(code, "OK")
+            response = (f"HTTP/1.1 {code} {reason}\r\nContent-Length: 0\r\n"
+                        f"Connection: close\r\n\r\n").encode("utf-8")
+
+        elif path == "/wish" and method == "GET":
+            import wishlist
+            body_bytes = wishlist.page()
+            response = (
+                f"HTTP/1.1 200 OK\r\n"
+                f"Content-Type: text/html; charset=utf-8\r\n"
+                f"Cache-Control: no-cache\r\n"
+                f"Content-Length: {len(body_bytes)}\r\n"
+                f"Connection: close\r\n\r\n"
+            ).encode('utf-8') + body_bytes
+
+        elif path == "/wish/api" and method == "POST":
+            import wishlist
+            try:
+                code, result = await wishlist.handle_api(body)
+            except Exception as e:
+                logging.exception(f"Ёлка: запрос страницы упал: {e}")
+                code, result = 500, {"error": "Что-то сломалось, попробуйте ещё раз"}
+            payload = json.dumps(result, ensure_ascii=False).encode("utf-8")
+            response = (
+                f"HTTP/1.1 {code} OK\r\n"
+                f"Content-Type: application/json; charset=utf-8\r\n"
+                f"Content-Length: {len(payload)}\r\n"
+                f"Connection: close\r\n\r\n"
+            ).encode('utf-8') + payload
+
         elif path == "/rally" and method == "GET":
             body_bytes = rally.page()
             response = (
@@ -795,6 +830,14 @@ async def main():
             "RENDER_EXTERNAL_URL не найден — webhook не установлен, "
             "бот не будет получать обновления от Telegram!"
         )
+
+    # Ёлка желаний и парковка — отдельные боты в этом же процессе.
+    # Без токена в окружении бот просто не стартует, «Акцент» живёт.
+    try:
+        import sidebots
+        await sidebots.start(render_url)
+    except Exception as e:
+        logging.exception(f"Отдельные боты не поднялись: {e}")
 
     async with server:
         await server.serve_forever()

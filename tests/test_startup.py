@@ -101,7 +101,15 @@ def test_every_router_is_included():
         if "\nrouter = Router()" in text:
             has_router.add(name)
 
-    forgotten = sorted(has_router - included)
+    # Ёлка и парковка — отдельные боты: их роутеры подключает
+    # sidebots.py к своему диспетчеру, а в «Акцент» им нельзя — иначе
+    # их кнопки ловил бы и бот канала.
+    sidebots = (ROOT / "sidebots.py").read_text(encoding="utf-8")
+    own_bots = {name for name in has_router if f"import {name}" in sidebots}
+    assert own_bots == {"wishlist", "parking"}
+    assert not own_bots & included, "отдельный бот попал в меню «Акцента»"
+
+    forgotten = sorted(has_router - included - own_bots)
     assert not forgotten, f"роутеры не подключены: {forgotten}"
 
 

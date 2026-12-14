@@ -1,0 +1,423 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Ёлка желаний</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Prata&family=Manrope:wght@400;600;700&display=swap">
+<style>
+  /* Одна зимняя ночь на обе темы — ёлка не бывает «светлой темой». */
+  :root {
+    --night: #0e1a2b;
+    --deep: #14263d;
+    --pine: #1f5a45;
+    --pine-hi: #2e7a5c;
+    --gold: #e8b54a;
+    --berry: #d2475a;
+    --ice: #eaf2f8;
+    --muted: #8fa3b8;
+    --sheet: #f7f4ee;
+    --ink: #1c2633;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body {
+    background: radial-gradient(120% 80% at 50% 0%, #1b3352 0%, var(--night) 60%);
+    color: var(--ice);
+    font: 16px/1.45 "Manrope", system-ui, sans-serif;
+    overflow-x: hidden;
+    -webkit-tap-highlight-color: transparent;
+  }
+  header { text-align: center; padding: 22px 20px 0; position: relative; z-index: 2; }
+  h1 {
+    font: 400 28px/1.15 "Prata", Georgia, serif;
+    margin: 0; letter-spacing: .01em; text-wrap: balance;
+  }
+  .sub { color: var(--muted); font-size: 14px; margin-top: 6px; }
+  .legend {
+    display: flex; gap: 14px; justify-content: center; flex-wrap: wrap;
+    font-size: 12px; color: var(--muted); margin-top: 10px;
+    letter-spacing: .02em;
+  }
+  .legend i { display: inline-block; width: 9px; height: 9px; border-radius: 50%;
+              margin-right: 5px; vertical-align: 0; }
+  main { position: relative; z-index: 1; max-width: 480px; margin: 0 auto; }
+  svg.tree { width: 100%; height: auto; display: block; }
+  .ball { cursor: pointer; transition: transform .18s ease; transform-box: fill-box;
+          transform-origin: 50% 0; }
+  .ball:hover, .ball:focus { transform: scale(1.08); outline: none; }
+  .ball:focus-visible circle.body { stroke: #fff; stroke-width: 3; }
+  .ball.held circle.body { opacity: .45; }
+  .ball text { font: 700 11px "Manrope", sans-serif; fill: #fff; pointer-events: none; }
+  .empty { text-align: center; color: var(--muted); padding: 0 32px 24px; }
+  footer { text-align: center; padding: 6px 20px 40px; position: relative; z-index: 2; }
+  .ghost {
+    background: transparent; color: var(--gold); border: 1px solid rgba(232,181,74,.5);
+    border-radius: 999px; padding: 10px 18px; font: 600 14px "Manrope", sans-serif;
+    cursor: pointer;
+  }
+  .ghost:focus-visible, button:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+
+  /* снег */
+  canvas#snow { position: fixed; inset: 0; z-index: 0; pointer-events: none; }
+
+  /* карточка шарика */
+  .veil { position: fixed; inset: 0; background: rgba(5,10,18,.55); z-index: 9;
+          opacity: 0; pointer-events: none; transition: opacity .2s; }
+  .veil.on { opacity: 1; pointer-events: auto; }
+  .sheet {
+    position: fixed; left: 0; right: 0; bottom: 0; z-index: 10;
+    background: var(--sheet); color: var(--ink);
+    border-radius: 20px 20px 0 0; padding: 22px 20px calc(24px + env(safe-area-inset-bottom));
+    max-height: 86vh; overflow-y: auto;
+    transform: translateY(105%); transition: transform .25s ease;
+    max-width: 520px; margin: 0 auto;
+  }
+  .sheet.on { transform: translateY(0); }
+  .sheet h2 { font: 400 22px/1.2 "Prata", Georgia, serif; margin: 0 0 4px; text-wrap: balance; }
+  .price { font-variant-numeric: tabular-nums; color: #5b6878; font-weight: 600; }
+  .note { font-size: 13px; color: #6b7685; margin: 10px 0 0; }
+  .row { display: flex; flex-direction: column; gap: 10px; margin-top: 18px; }
+  .btn {
+    border: 0; border-radius: 12px; padding: 14px 16px; width: 100%;
+    font: 700 15px "Manrope", sans-serif; cursor: pointer;
+  }
+  .btn.main { background: var(--berry); color: #fff; }
+  .btn.gold { background: var(--gold); color: #2a1d05; }
+  .btn.soft { background: #e9e4da; color: var(--ink); }
+  .btn:disabled { opacity: .5; }
+  .bar { height: 10px; background: #e4ded2; border-radius: 99px; overflow: hidden; margin-top: 12px; }
+  .bar > span { display: block; height: 100%; background: linear-gradient(90deg, var(--gold), var(--berry)); }
+  .bar-label { display: flex; justify-content: space-between; font-size: 13px;
+               color: #5b6878; margin-top: 6px; font-variant-numeric: tabular-nums; }
+  .deliver { background: #fff; border: 1px solid #e4ded2; border-radius: 14px;
+             padding: 4px 14px; margin-top: 14px; }
+  .deliver div { display: flex; justify-content: space-between; align-items: center;
+                 gap: 10px; padding: 10px 0; border-bottom: 1px solid #efe9de; }
+  .deliver div:last-child { border-bottom: 0; }
+  .deliver small { display: block; color: #7a8594; font-size: 11px;
+                   text-transform: uppercase; letter-spacing: .06em; }
+  .deliver b { font-weight: 600; word-break: break-word; }
+  .copy { background: #f1ece2; border: 0; border-radius: 8px; padding: 7px 10px;
+          font: 600 12px "Manrope", sans-serif; cursor: pointer; flex: none; }
+  .steps { margin: 14px 0 0; padding-left: 20px; color: #3a4554; font-size: 14px; }
+  .steps li { margin: 4px 0; }
+  input.amount {
+    width: 100%; font: 600 18px "Manrope", sans-serif; padding: 12px 14px;
+    border: 1px solid #d8d1c4; border-radius: 12px; background: #fff;
+    font-variant-numeric: tabular-nums;
+  }
+  .toast { position: fixed; left: 50%; top: 16px; transform: translateX(-50%);
+           background: var(--ink); color: #fff; padding: 10px 16px; border-radius: 10px;
+           font-size: 14px; z-index: 20; opacity: 0; transition: opacity .2s; }
+  .toast.on { opacity: 1; }
+  @media (prefers-reduced-motion: reduce) {
+    .sheet, .veil, .ball { transition: none; }
+  }
+</style>
+</head>
+<body>
+<canvas id="snow" aria-hidden="true"></canvas>
+
+<header>
+  <h1 id="title">Ёлка желаний</h1>
+  <div class="sub" id="sub">Загружаю…</div>
+  <div class="legend" aria-hidden="true">
+    <span><i style="background:var(--berry)"></i>свободно</span>
+    <span><i style="background:#6b7a8c"></i>уже дарят</span>
+    <span><i style="background:var(--gold)"></i>исполнено</span>
+  </div>
+</header>
+
+<main>
+  <svg class="tree" id="tree" viewBox="0 0 360 470" role="img" aria-label="Ёлка с шариками-желаниями"></svg>
+  <p class="empty" id="empty" hidden>Шариков пока нет — хозяйка ёлки ещё выбирает.</p>
+</main>
+
+<footer>
+  <button class="ghost" id="own">🌟 Хочу свою ёлку</button>
+</footer>
+
+<div class="veil" id="veil"></div>
+<section class="sheet" id="sheet" role="dialog" aria-modal="true" aria-labelledby="s-title"></section>
+<div class="toast" id="toast" role="status"></div>
+
+<script>
+const tg = window.Telegram && window.Telegram.WebApp;
+if (tg) { tg.ready(); tg.expand(); tg.setHeaderColor && tg.setHeaderColor("#14263d"); }
+
+const params = new URLSearchParams(location.search);
+let slug = params.get("t") || "";
+if (!slug && tg && tg.initDataUnsafe && tg.initDataUnsafe.start_param) {
+  slug = tg.initDataUnsafe.start_param.replace(/^t/, "");
+}
+const initData = tg ? tg.initData : "";
+let state = null;
+let openId = null;
+
+const COLORS = ["#d2475a", "#6fb3e0", "#9b6bd1", "#f08a5d", "#d2475a", "#4fb39a"];
+const $ = (id) => document.getElementById(id);
+const rub = (n) => (Math.round(n || 0)).toLocaleString("ru-RU").replace(/ /g, " ") + " ₽";
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+
+function toast(text) {
+  const t = $("toast"); t.textContent = text; t.classList.add("on");
+  setTimeout(() => t.classList.remove("on"), 2600);
+}
+
+async function call(action, extra = {}) {
+  const res = await fetch("/wish/api", {
+    method: "POST", headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({initData, t: slug, action, ...extra})
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || "Не получилось");
+  return data;
+}
+
+/* ---------- ёлка ---------- */
+
+function slots(n) {
+  // Ряды сверху вниз, в каждом на шарик больше: так шарики ложатся по
+  // силуэту ёлки, а не сеткой. Вершина — (180, 40), основание — y 410.
+  // Рядов столько, чтобы шарики разошлись по всей ёлке, а не сбились
+  // у макушки: три шарика — три ряда, сорок — восемь.
+  let rows = 0, room = 0;
+  while (room < n || rows < 3) { room += rows + 2; rows++; }
+  const out = []; let row = 0;
+  while (out.length < n) {
+    const count = Math.min(row + 2, n - out.length);
+    const y = 100 + (row + 0.5) * (300 / rows);
+    const half = (y - 40) * 0.36;
+    for (let i = 0; i < count; i++) {
+      const x = count === 1 ? 180 : 180 - half + (2 * half * i) / (count - 1);
+      const wobble = ((out.length * 37) % 9) - 4;
+      out.push([x, y + wobble]);
+    }
+    row++;
+  }
+  return out;
+}
+
+function drawTree(items) {
+  const svg = $("tree");
+  const base = 410;
+  svg.setAttribute("viewBox", `0 0 360 ${base + 60}`);
+  const tiers = [];
+  const steps = 4;
+  for (let i = 0; i < steps; i++) {
+    const top = 40 + i * (base - 60) / steps;
+    const bottom = top + (base - 40) / steps + 30;
+    const half = 50 + i * 38;
+    tiers.push(`<path d="M180 ${top} L${180 + half} ${bottom} Q180 ${bottom + 14} ${180 - half} ${bottom} Z"
+      fill="${i % 2 ? "var(--pine-hi)" : "var(--pine)"}"/>`);
+  }
+  let html = `
+    <defs>
+      <radialGradient id="shine" cx="35%" cy="30%" r="70%">
+        <stop offset="0" stop-color="#fff" stop-opacity=".55"/>
+        <stop offset=".45" stop-color="#fff" stop-opacity="0"/>
+      </radialGradient>
+    </defs>
+    <rect x="166" y="${base - 6}" width="28" height="40" rx="4" fill="#5a3b26"/>
+    ${tiers.join("")}
+    <path d="M180 14 l6 13 14 2 -10 10 3 14 -13 -7 -13 7 3 -14 -10 -10 14 -2z" fill="var(--gold)"/>`;
+  const spots = slots(items.length);
+  items.forEach((it, i) => {
+    const [x, y] = spots[i];
+    const colour = it.status === "done" ? "var(--gold)"
+                 : it.status === "held" ? "#6b7a8c" : COLORS[i % COLORS.length];
+    const r = 17;
+    let ring = "";
+    if (it.mode === "chip" && it.price) {
+      const share = Math.min(1, (it.collected || 0) / it.price);
+      const len = 2 * Math.PI * (r + 4);
+      ring = `<circle cx="${x}" cy="${y}" r="${r + 4}" fill="none" stroke="rgba(255,255,255,.18)" stroke-width="3"/>
+              <circle cx="${x}" cy="${y}" r="${r + 4}" fill="none" stroke="var(--gold)" stroke-width="3"
+                stroke-dasharray="${share * len} ${len}" transform="rotate(-90 ${x} ${y})" stroke-linecap="round"/>`;
+    }
+    const mark = it.status === "done" ? "✓" : it.mode === "chip" ? "🤝" : "";
+    html += `
+      <g class="ball ${it.status}" tabindex="0" role="button" data-id="${it.id}"
+         aria-label="${esc(it.title)}, ${rub(it.price)}">
+        <line x1="${x}" y1="${y - r - 10}" x2="${x}" y2="${y - r}" stroke="rgba(255,255,255,.5)"/>
+        <rect x="${x - 4}" y="${y - r - 3}" width="8" height="5" rx="1" fill="var(--gold)"/>
+        ${ring}
+        <circle class="body" cx="${x}" cy="${y}" r="${r}" fill="${colour}"/>
+        <circle cx="${x}" cy="${y}" r="${r}" fill="url(#shine)"/>
+        <text x="${x}" y="${y + 4}" text-anchor="middle">${mark}</text>
+      </g>`;
+  });
+  svg.innerHTML = html;
+  svg.querySelectorAll(".ball").forEach(g => {
+    const open = () => openItem(+g.dataset.id);
+    g.addEventListener("click", open);
+    g.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(); } });
+  });
+}
+
+function render() {
+  const items = state.items || [];
+  $("title").textContent = state.name ? `Ёлка желаний · ${state.name}` : "Ёлка желаний";
+  const free = items.filter(x => x.status === "free").length;
+  $("sub").textContent = state.owner
+    ? "Это ваша ёлка. Желания добавляются в боте."
+    : items.length ? `Шариков: ${items.length}, свободных: ${free}. Нажмите на шарик.`
+                   : "";
+  $("empty").hidden = items.length > 0;
+  drawTree(items);
+  if (openId) openItem(openId, true);
+}
+
+/* ---------- карточка ---------- */
+
+function closeSheet() {
+  openId = null;
+  $("sheet").classList.remove("on"); $("veil").classList.remove("on");
+}
+$("veil").addEventListener("click", closeSheet);
+document.addEventListener("keydown", e => { if (e.key === "Escape") closeSheet(); });
+
+function deliverBlock() {
+  const d = state.deliver || {};
+  const line = (label, value) => `
+    <div><span><small>${label}</small><b>${esc(value || "—")}</b></span>
+    ${value ? `<button class="copy" data-copy="${esc(value)}">Копировать</button>` : ""}</div>`;
+  return `<div class="deliver">${line("Получатель", d.recipient)}${line("Телефон", d.phone)}${line("Адрес", d.address)}</div>`;
+}
+
+function openItem(id, quiet) {
+  const it = (state.items || []).find(x => x.id === id);
+  if (!it) { closeSheet(); return; }
+  openId = id;
+  let body = `<h2 id="s-title">${esc(it.title)}</h2><div class="price">${rub(it.price)}</div>`;
+  let actions = "";
+
+  if (state.owner) {
+    body += `<p class="note">${it.status === "held" ? "Кто-то взялся подарить." :
+             it.status === "done" ? "Исполнено ✓" : "Шарик свободен."}
+             Управлять желаниями — в боте.</p>`;
+  } else if (it.mode === "chip") {
+    const share = it.price ? Math.min(100, Math.round(100 * (it.collected || 0) / it.price)) : 0;
+    body += `<div class="bar" aria-hidden="true"><span style="width:${share}%"></span></div>
+      <div class="bar-label"><span>собрано ${rub(it.collected)}</span><span>осталось ${rub(Math.max(0, it.price - it.collected))}</span></div>
+      <p class="note">Скидываемся вместе. Деньги идут хозяйке ёлки напрямую, шкала растёт по отметкам скинувшихся.</p>`;
+    if (it.status !== "done" && state.collect_url) {
+      actions = `
+        <button class="btn gold" data-act="go-collect">1. Перевести на сбор</button>
+        <input class="amount" id="amount" type="number" inputmode="numeric" min="1" placeholder="Сколько перевели, ₽" aria-label="Сколько перевели в рублях">
+        <button class="btn main" data-act="chip">2. Отметить перевод</button>`;
+    } else if (it.status === "done") {
+      body += `<p class="note">🎉 Набрали — мечта сбылась.</p>`;
+    }
+    if (it.url) actions += `<button class="btn soft" data-act="open">Что это за подарок</button>`;
+  } else if (it.status === "free") {
+    body += `<p class="note">Нажмите — шарик закрепится за вами, и остальные увидят, что его уже дарят. Тогда же откроются ссылка в магазин и адрес.</p>`;
+    actions = `<button class="btn main" data-act="reserve">🎁 Подарю это</button>`;
+  } else if (it.mine && it.status === "held") {
+    body += `<ol class="steps">
+        <li>Откройте товар в магазине.</li>
+        <li>При оформлении укажите получателя — данные ниже.</li>
+        <li>Оплатите и отметьте здесь.</li></ol>${deliverBlock()}
+      <p class="note">Бронь держится двое суток. Магазин позвонит получателю — сюрприз не раскроется.</p>`;
+    actions = `
+      <button class="btn gold" data-act="open">Открыть в магазине</button>
+      <button class="btn main" data-act="paid">✅ Я оплатил</button>
+      <button class="btn soft" data-act="cancel">Передумал</button>`;
+  } else if (it.mine && it.status === "done") {
+    body += `<p class="note">💛 Вы подарили это. Спасибо!</p>`;
+  } else if (it.status === "held") {
+    body += `<p class="note">🎁 Этот шарик уже кто-то дарит. Выберите другой.</p>`;
+  } else {
+    body += `<p class="note">✅ Уже подарено.</p>`;
+  }
+
+  const sheet = $("sheet");
+  sheet.innerHTML = body + (actions ? `<div class="row">${actions}</div>` : "")
+    + `<div class="row"><button class="btn soft" data-act="close">Закрыть</button></div>`;
+  sheet.classList.add("on"); $("veil").classList.add("on");
+  if (!quiet) sheet.scrollTop = 0;
+
+  sheet.querySelectorAll("[data-copy]").forEach(b => b.addEventListener("click", async () => {
+    try { await navigator.clipboard.writeText(b.dataset.copy); toast("Скопировано"); }
+    catch { toast(b.dataset.copy); }
+  }));
+  sheet.querySelectorAll("[data-act]").forEach(b => b.addEventListener("click", () => act(b, it)));
+}
+
+function openLink(url) {
+  if (!url) return;
+  if (tg && tg.openLink) tg.openLink(url); else window.open(url, "_blank");
+}
+
+async function act(button, it) {
+  const what = button.dataset.act;
+  if (what === "close") return closeSheet();
+  if (what === "open") return openLink(it.url);
+  if (what === "go-collect") return openLink(state.collect_url);
+  button.disabled = true;
+  try {
+    const extra = {item: it.id};
+    if (what === "chip") {
+      const amount = parseInt(($("amount") || {}).value || "0", 10);
+      if (!(amount > 0)) { toast("Напишите сумму"); button.disabled = false; return; }
+      extra.amount = amount;
+    }
+    state = await call(what, extra);
+    if (tg && tg.HapticFeedback) tg.HapticFeedback.notificationOccurred("success");
+    toast({reserve: "Шарик ваш!", paid: "Отметили — хозяйка узнает",
+           cancel: "Шарик снова свободен", chip: "Спасибо! Шкала выросла"}[what] || "Готово");
+    render();
+  } catch (e) {
+    toast(e.message);
+    button.disabled = false;
+    try { state = await call("view"); render(); } catch {}
+  }
+}
+
+$("own").addEventListener("click", () => {
+  const bot = state && state.bot;
+  if (!bot) return;
+  const url = `https://t.me/${bot}?start=new`;
+  if (tg && tg.openTelegramLink) tg.openTelegramLink(url); else location.href = url;
+});
+
+/* ---------- снег ---------- */
+
+(function snow() {
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  const c = $("snow"), ctx = c.getContext("2d");
+  let w, h, flakes;
+  const size = () => {
+    w = c.width = innerWidth; h = c.height = innerHeight;
+    flakes = Array.from({length: Math.round(w / 9)}, () => ({
+      x: Math.random() * w, y: Math.random() * h, r: Math.random() * 1.8 + .6,
+      s: Math.random() * .5 + .25, d: Math.random() * .6 - .3}));
+  };
+  size(); addEventListener("resize", size);
+  (function frame() {
+    ctx.clearRect(0, 0, w, h); ctx.fillStyle = "rgba(234,242,248,.75)";
+    for (const f of flakes) {
+      f.y += f.s; f.x += f.d; if (f.y > h) { f.y = -4; f.x = Math.random() * w; }
+      ctx.beginPath(); ctx.arc(f.x, f.y, f.r, 0, 6.3); ctx.fill();
+    }
+    requestAnimationFrame(frame);
+  })();
+})();
+
+/* ---------- старт ---------- */
+
+(async function start() {
+  if (!initData) {
+    $("sub").textContent = "Откройте ёлку из Телеграма — по ссылке из сторис.";
+    drawTree([]);
+    return;
+  }
+  try { state = await call("view"); render(); }
+  catch (e) { $("sub").textContent = e.message; drawTree([]); }
+})();
+</script>
+</body>
+</html>
