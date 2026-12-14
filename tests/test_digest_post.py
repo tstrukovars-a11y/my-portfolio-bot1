@@ -435,13 +435,16 @@ def test_call_sections_can_be_changed(settings, monkeypatch):
 from conftest import run
 
 
-def test_genetics_post_has_its_own_club_wording(settings):
-    """«Спросить про анализы», а не общее «Обсудить в клубе»: человек
-    идёт туда не обсуждать новость, а спрашивать про свой анализ."""
+def test_под_медициной_кнопка_делает_то_что_обещает(settings):
+    """«Спросить про анализы» вела в общий чат: человек с заключением
+    на руках приходил туда и ждал, пока кто-нибудь ответит. Кнопка
+    обещала разбор его бумаги, а давала чужую переписку."""
     settings["digest_club_link"] = "https://t.me/club"
+    settings["bot_username"] = "AkcentBot"
     rows = run(digest._genetics_rows(None))
     labels = [b.text for row in rows for b in row]
-    assert "💬 Спросить про анализы" in labels
+    assert "🔬 Расшифровать результаты" in labels
+    assert "💬 Спросить про анализы" not in labels
     assert digest.CLUB_DEFAULT not in labels
 
 

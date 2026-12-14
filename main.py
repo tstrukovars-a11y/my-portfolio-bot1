@@ -67,6 +67,7 @@ import tree
 import world
 import subs
 import markers
+import decode
 import esim
 import exchange
 import hotels
@@ -707,6 +708,7 @@ async def main():
     dp.include_router(access.router)
     dp.include_router(subs.router)
     dp.include_router(markers.router)
+    dp.include_router(decode.router)
     dp.include_router(urgent.router)
     dp.include_router(personal.router)
     dp.include_router(tree.router)

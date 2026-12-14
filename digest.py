@@ -1889,13 +1889,29 @@ async def _genetics_rows(bot):
     Кнопку помощи со звонком сюда не ставим — она для путешествий, так и
     было сказано.
 
-    Клуб здесь не для симметрии с утренним выпуском. Прочитав про
-    мутацию, человек хочет не разбор, а спросить живого человека про свой
-    анализ — поэтому у раздела своя подпись «Спросить про анализы», а не
-    общая «Обсудить в клубе».
+    Вместо клуба — расшифровка. Подпись «Спросить про анализы» вела в
+    общий чат: человек с заключением на руках приходил туда и ждал,
+    пока кто-нибудь ответит. Кнопка обещала разбор его бумаги, а
+    давала чужую переписку. Теперь она делает то, что написано, а в
+    конце разбора сам же зовёт к живым людям — там этот вопрос и
+    решается.
     """
     return [row for row in (await _gen_row(),
-                            await _club_row("genetics", bot)) if row]
+                            await _decode_row()) if row]
+
+
+async def _decode_row():
+    """«Расшифровать результаты» — под постом про медицину.
+
+    Кнопка-ссылка, а не callback: читатель мог прийти из репоста и о
+    боте не знать.
+    """
+    username = await database.get_setting(BOT_KEY)
+    if not username:
+        return None
+    return [InlineKeyboardButton(
+        text="🔬 Расшифровать результаты",
+        url=f"https://t.me/{username.lstrip('@')}?start=decode")]
 
 
 async def gen_alert(bot) -> int:
@@ -3335,6 +3351,28 @@ async def digest_command(message: Message, bot: Bot):
             else "✅ Приглашение снято — кнопка поведёт прямо в тему группы.")
         return
 
+    # Куда ведёт кнопка после расшифровки. Пока ссылки нет, кнопки
+    # тоже нет: «мини-курс», который никуда не ведёт, хуже её
+    # отсутствия.
+    if command in ("курс", "course"):
+        if len(parts) > 2:
+            value = "" if parts[2].strip().lower() in ("нет", "off") \
+                else parts[2].strip()
+            await database.set_setting("decode_course", value)
+            await message.answer(
+                f"✅ Мини-курс: {html.escape(value)}\n\nКнопка появится "
+                f"под ответом расшифровки."
+                if value else "✅ Кнопка мини-курса убрана.")
+            return
+        now_url = await database.get_setting("decode_course") \
+            or await database.get_setting("ref_genetics")
+        await message.answer(
+            f"🎓 <b>Мини-курс по генетике</b>\n\n"
+            + (f"Сейчас: {html.escape(now_url)}" if now_url
+               else "Ссылка не задана — кнопки под расшифровкой нет.")
+            + "\n\nЗадать: <code>/digest курс https://t.me/…</code>")
+        return
+
     if command == "bot" and len(parts) > 2:
         await database.set_setting(BOT_KEY, parts[2].strip().lstrip("@"))
         await message.answer(
@@ -3546,6 +3584,7 @@ async def digest_command(message: Message, bot: Bot):
                  "<code>/digest bot имя_бота</code> — куда ведут кнопки заказа\n"
                  "<code>/digest club ссылка</code> — приглашение в группу под постами\n"
                  "<code>/digest motto</code> — фраза дня в утреннем выпуске\n"
+                 "<code>/digest курс ссылка</code> — мини-курс под расшифровкой\n"
                  "<code>/digest сводка</code> — что бот скажет о новостях\n"
                  "<code>/digest shop https://…{q}…</code> — партнёрская ссылка на книги\n"
                  "<code>/digest note текст</code> — пометка о партнёрской ссылке\n"
