@@ -16,6 +16,15 @@
 # не становится: для этого нужны договор с платёжным провайдером и
 # статус, а так деньги идут от соседа к соседу.
 #
+# ТОЛЬКО СОСЕДИ. Бот работает для домовых чатов, которые подключила
+# владелица сервиса. Сдать место или снять его может только тот, кто
+# состоит в таком чате, — Телеграм отвечает на это сам, бот спрашивает
+# его при каждом действии. Иначе любой с ботом в руках выставил бы
+# несуществующее место и собрал переводы. Каждый видит места только
+# своего дома; ушёл из чата — его места пропадают из списка. А о каждом
+# новом месте бот пишет в домовой чат: сосед, которого никто не знает,
+# виден всем сразу.
+#
 # Комиссия сервиса берётся с владельца места, а не с перевода. Владелец
 # заранее пополняет баланс, и при каждой подтверждённой сделке с него
 # списывается процент. Не хватает на сделку — такого варианта времени
@@ -45,6 +54,8 @@ BOT = {"bot": None, "username": ""}
 FEE_KEY = "park_fee_percent"       # процент сервиса
 PAY_KEY = "park_pay_hint"          # куда владельцы переводят пополнение
 TZ_KEY = "park_tz"                 # смещение от UTC в часах
+HOUSES_KEY = "park_houses"         # подключённые домовые чаты: {id: название}
+MEMBER_TTL = 30 * 60               # сколько помним ответ «состоит в чате»
 FEE_DEFAULT = 10
 HOLD_MINUTES = 20                  # сколько заявка ждёт ответа владельца
 WARN_MINUTES = 15                  # за сколько до конца напомнить
@@ -221,6 +232,8 @@ async def ensure_tables():
             free_hours INT DEFAULT 0, price INT DEFAULT 0,
             active BOOLEAN DEFAULT TRUE,
             created_at TIMESTAMP DEFAULT NOW())""")
+        await conn.execute(f"ALTER TABLE {S}.park_spots "
+                           f"ADD COLUMN IF NOT EXISTS house_id BIGINT")
         await conn.execute(f"""
         CREATE TABLE IF NOT EXISTS {S}.park_rents (
             id SERIAL PRIMARY KEY,
@@ -328,20 +341,129 @@ async def spot(spot_id: int):
     return await _one(f"SELECT * FROM {S}.park_spots WHERE id=$1", spot_id)
 
 
+# ---------------------------------------------------------------------
+# ДОМА: кто сосед, а кто нет
+# ---------------------------------------------------------------------
+
+_members = {}        # (чат, человек) → (состоит ли, до какого времени помним)
+
+
+async def houses() -> dict:
+    """Подключённые домовые чаты: {номер чата: название}."""
+    import json
+    try:
+        raw = json.loads(await database.get_setting(HOUSES_KEY) or "{}")
+        return {int(k): v for k, v in raw.items()}
+    except (ValueError, TypeError):
+        return {}
+
+
+async def save_houses(found: dict):
+    import json
+    await database.set_setting(
+        HOUSES_KEY, json.dumps({str(k): v for k, v in found.items()},
+                               ensure_ascii=False))
+
+
+def forget_member(chat_id: int = None, user_id: int = None):
+    for key in list(_members):
+        if (chat_id is None or key[0] == chat_id) and \
+                (user_id is None or key[1] == user_id):
+            _members.pop(key, None)
+
+
+async def is_member(chat_id: int, user_id: int) -> bool:
+    """Состоит ли человек в чате — по словам Телеграма, а не по анкете.
+
+    Ответ помним полчаса: список мест спрашивает про каждого владельца,
+    и ходить в Телеграм за каждым при каждом открытии незачем.
+    """
+    import time
+    key = (chat_id, user_id)
+    kept = _members.get(key)
+    if kept and kept[1] > time.time():
+        return kept[0]
+    ok = False
+    try:
+        m = await BOT["bot"].get_chat_member(chat_id, user_id)
+        ok = m.status in ("member", "administrator", "creator") or \
+            (m.status == "restricted" and getattr(m, "is_member", False))
+    except Exception as e:
+        # Бота убрали из чата или чата больше нет — значит, и соседей нет.
+        logging.info(f"Парковка: не узнала, состоит ли {user_id} в {chat_id}: {e}")
+    _members[key] = (ok, time.time() + MEMBER_TTL)
+    return ok
+
+
+async def houses_of(user_id: int) -> dict:
+    """Дома человека: {номер чата: название}. Владелица видит все."""
+    found = await houses()
+    if config.is_admin(user_id):
+        return found
+    return {cid: title for cid, title in found.items()
+            if await is_member(cid, user_id)}
+
+
+NOT_NEIGHBOUR = ("🏠 Парковка — только для соседей.\n\n"
+                 "Бот не нашёл вас ни в одном подключённом домовом чате. "
+                 "Если вы живёте в доме — вступите в его чат и нажмите /start "
+                 "снова.")
+NO_HOUSES = ("🏠 Парковка ещё не подключена ни к одному домовому чату.\n\n"
+             "Добавьте бота в чат дома и напишите там /дом.")
+
+
+async def neighbour(target, user_id: int):
+    """Дома человека — или отказ на экране и None."""
+    if not await houses():
+        await target.answer(NO_HOUSES)
+        return None
+    mine = await houses_of(user_id)
+    if not mine:
+        await target.answer(NOT_NEIGHBOUR)
+        return None
+    return mine
+
+
+async def house_of_spot(sp: dict, user_id: int) -> str:
+    """Название дома места, если и смотрящий, и владелец в его чате.
+
+    Пусто — значит, человеку это место недоступно: он не сосед, или
+    владелец уже ушёл из чата. Проверяем на каждом шаге, а не только в
+    списке: кнопка из старого сообщения живёт долго.
+    """
+    house = sp.get("house_id")
+    title = (await houses()).get(house)
+    if not title:
+        return ""
+    if not config.is_admin(user_id) and not await is_member(house, user_id):
+        return ""
+    if not await is_member(house, sp["owner_id"]):
+        return ""
+    return title
+
+
 async def busy_spots() -> set:
     rows = await _all(f"SELECT spot_id FROM {S}.park_rents "
                       f"WHERE status IN ('wait', 'active')")
     return {r["spot_id"] for r in rows}
 
 
-async def free_now(viewer: int) -> list:
-    """Места, которые можно взять прямо сейчас: (место, варианты часов)."""
+async def free_now(viewer: int, house_ids) -> list:
+    """Места, которые можно взять прямо сейчас: (место, варианты часов).
+
+    Только в домах смотрящего — и только у тех владельцев, кто всё ещё
+    в чате дома: ушёл из чата — место пропало.
+    """
     now = await local_now()
     pct = await percent()
     busy = await busy_spots()
     out = []
     for sp in await _all(f"SELECT * FROM {S}.park_spots WHERE active ORDER BY id"):
         if sp["id"] in busy or sp["owner_id"] == viewer:
+            continue
+        if sp.get("house_id") not in house_ids:
+            continue
+        if not await is_member(sp["house_id"], sp["owner_id"]):
             continue
         options = hour_options(sp, now, await balance(sp["owner_id"]), pct)
         if options:
@@ -379,7 +501,7 @@ def tariff_line(sp: dict) -> str:
     return f"{rub(sp['price'])}/ч"
 
 
-def contact_line(p: dict) -> str:
+def contact_line(p: dict, house: str = "") -> str:
     if not p:
         return "—"
     bits = [html.escape(p.get("name") or "сосед")]
@@ -387,7 +509,10 @@ def contact_line(p: dict) -> str:
         bits.append(f"<code>{html.escape(p['phone'])}</code>")
     if p.get("username"):
         bits.append(f"@{html.escape(p['username'])}")
-    return " · ".join(bits)
+    line = " · ".join(bits)
+    if house:
+        line += f"\n✅ состоит в чате «{html.escape(house)}»"
+    return line
 
 
 def home_kb() -> InlineKeyboardMarkup:
@@ -417,17 +542,114 @@ async def in_group(message: Message):
     link = f"https://t.me/{BOT['username']}?start=go" if BOT["username"] else ""
     if not link:
         return
-    count = len(await free_now(0))
+    if message.chat.id not in await houses():
+        await message.answer("🏠 Этот чат ещё не подключён к парковке. "
+                             "Администратор чата — напишите /дом.")
+        return
+    count = len(await free_now(0, {message.chat.id}))
     await message.answer(
         f"🚗 Свободных мест сейчас: {count}. Снять или сдать — в личке с ботом.",
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
             InlineKeyboardButton(text="Открыть парковку", url=link)]]))
 
 
+@router.message(F.chat.type.in_({"group", "supergroup"}),
+                F.text.regexp(r"^/(дом|house)(@\w+)?(\s|$)"))
+async def bind_house(message: Message):
+    """Подключить домовой чат.
+
+    Сама владелица сервиса подключает сразу. Администратор чата —
+    через её подтверждение: иначе мошенник завёл бы свой «домовой» чат,
+    позвал туда настоящих соседей и сдавал бы им несуществующие места.
+    """
+    chat, user = message.chat, message.from_user
+    found = await houses()
+    off = message.text.split()[1:2] == ["выкл"]
+    if config.is_admin(user.id):
+        if off:
+            found.pop(chat.id, None)
+            await save_houses(found)
+            await message.answer("🏠 Чат отключён от парковки.")
+            return
+        found[chat.id] = chat.title or "Домовой чат"
+        await save_houses(found)
+        await message.answer(
+            "✅ Чат подключён. Сдавать и снимать места смогут только его "
+            "участники, и только у соседей из этого чата.")
+        return
+    try:
+        me = await BOT["bot"].get_chat_member(chat.id, user.id)
+        chat_admin = me.status in ("administrator", "creator")
+    except Exception:
+        chat_admin = False
+    if not chat_admin:
+        await message.answer("Подключить чат к парковке может его администратор.")
+        return
+    if chat.id in found:
+        await message.answer("✅ Этот чат уже подключён.")
+        return
+    if not config.ADMIN_ID:
+        await message.answer("Подключение сейчас недоступно — напишите владелице сервиса.")
+        return
+    try:
+        count = await BOT["bot"].get_chat_member_count(chat.id)
+    except Exception:
+        count = "?"
+    try:
+        await BOT["bot"].send_message(
+            config.ADMIN_ID,
+            f"🏠 Подключить к парковке чат «{html.escape(chat.title or '')}»?\n"
+            f"Участников: {count}\n"
+            f"Просит: {html.escape(user.full_name or '')}"
+            + (f" (@{html.escape(user.username)})" if user.username else ""),
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                InlineKeyboardButton(text="✅ Подключить", callback_data=f"p_hok_{chat.id}"),
+                InlineKeyboardButton(text="❌ Нет", callback_data=f"p_hno_{chat.id}")]]))
+        await message.answer("📨 Запрос отправлен владелице сервиса. Как только "
+                             "она подтвердит, бот напишет сюда.")
+    except Exception as e:
+        logging.warning(f"Парковка: запрос на подключение чата не ушёл: {e}")
+        await message.answer("Запрос не отправился — напишите владелице сервиса.")
+
+
+@router.callback_query(F.data.startswith("p_hok_") | F.data.startswith("p_hno_"))
+async def decide_house(call: CallbackQuery):
+    if not config.is_admin(call.from_user.id):
+        await call.answer()
+        return
+    chat_id = int(call.data[len("p_hok_"):])
+    ok = call.data.startswith("p_hok_")
+    await call.message.edit_reply_markup(reply_markup=None)
+    if not ok:
+        await call.answer("Отказано")
+        try:
+            await BOT["bot"].send_message(chat_id, "Подключение к парковке не подтверждено.")
+        except Exception:
+            pass
+        return
+    try:
+        title = (await BOT["bot"].get_chat(chat_id)).title or "Домовой чат"
+    except Exception:
+        await call.answer("Бота уже нет в этом чате", show_alert=True)
+        return
+    found = await houses()
+    found[chat_id] = title
+    await save_houses(found)
+    await call.answer("Подключено")
+    try:
+        await BOT["bot"].send_message(
+            chat_id, "✅ Чат подключён к парковке. Сдавать и снимать места "
+                     "могут только участники этого чата.")
+    except Exception:
+        pass
+
+
 @router.message(F.chat.type == "private", F.text.regexp(r"^/(start|парковка|parking)\b"))
 async def start(message: Message, state: FSMContext):
     await state.clear()
     await save_person(message.from_user)
+    if not await neighbour(message, message.from_user.id):
+        return
     await message.answer(HOME, reply_markup=home_kb())
 
 
@@ -435,6 +657,8 @@ async def start(message: Message, state: FSMContext):
 async def back_home(call: CallbackQuery, state: FSMContext):
     await state.clear()
     await call.answer()
+    if not await neighbour(call.message, call.from_user.id):
+        return
     await call.message.answer(HOME, reply_markup=home_kb())
 
 
@@ -445,7 +669,10 @@ async def back_home(call: CallbackQuery, state: FSMContext):
 @router.callback_query(F.data == "p_find")
 async def find(call: CallbackQuery):
     await call.answer()
-    found = await free_now(call.from_user.id)
+    mine = await neighbour(call.message, call.from_user.id)
+    if not mine:
+        return
+    found = await free_now(call.from_user.id, set(mine))
     if not found:
         await call.message.answer(
             "Сейчас свободных мест нет. Загляните позже — места "
@@ -465,7 +692,8 @@ async def find(call: CallbackQuery):
 async def spot_card(call: CallbackQuery):
     sp = await spot(int(call.data[len("p_s_"):]))
     await call.answer()
-    if not sp:
+    if not sp or not await house_of_spot(sp, call.from_user.id):
+        await call.message.answer("Это место вам недоступно.")
         return
     if sp["id"] in await busy_spots():
         await call.message.answer("Это место только что заняли.")
@@ -533,6 +761,11 @@ async def request(target, user, spot_id: int, hours: int):
     if not sp or not sp["active"]:
         await target.answer("Место больше не сдаётся.")
         return
+    house = await house_of_spot(sp, user.id)
+    if not house:
+        await target.answer("Это место вам недоступно: сдавать и снимать могут "
+                            "только соседи из одного домового чата.")
+        return
     now = await local_now()
     pct = await percent()
     options = {h: (a, f) for h, a, f in
@@ -557,7 +790,7 @@ async def request(target, user, spot_id: int, hours: int):
     owner = await person(sp["owner_id"])
     renter = await person(user.id)
     pay = (f"Переведите <b>{rub(amount)}</b> владельцу по СБП:\n"
-           f"{contact_line(owner)}\n\n"
+           f"{contact_line(owner, house)}\n\n"
            f"Как только владелец подтвердит, что деньги пришли, начнётся "
            f"отсчёт {hours} ч." if amount else
            f"Это бесплатно. Ждём, пока владелец подтвердит — тогда начнётся "
@@ -577,7 +810,7 @@ async def request(target, user, spot_id: int, hours: int):
         await BOT["bot"].send_message(
             sp["owner_id"],
             f"🚗 <b>Хотят ваше место {spot_line(sp)}</b>\n\n"
-            f"Кто: {contact_line(renter)}\n"
+            f"Кто: {contact_line(renter, house)}\n"
             f"На {hours} ч, к оплате {rub(amount)} на ваш номер.{fee_line}\n\n"
             f"Проверьте перевод и подтвердите.",
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[
@@ -843,6 +1076,8 @@ SCHEDULE_KB = InlineKeyboardMarkup(inline_keyboard=[
 async def new_spot(call: CallbackQuery, state: FSMContext):
     await call.answer()
     await state.clear()
+    if not await neighbour(call.message, call.from_user.id):
+        return
     await state.set_state(NewSpot.place)
     await call.message.answer("🅿️ <b>Сдать место</b> — пять коротких вопросов.\n\n"
                               "1. Номер места, как он написан на полу или стене.")
@@ -948,13 +1183,24 @@ async def save_spot(message: Message, state: FSMContext):
     data = await state.get_data()
     await state.clear()
     await save_person(message.from_user)
+    # Проверяем ещё раз: анкета длинная, за это время из чата могли уйти.
+    # Владелице сервиса — только настоящее членство: сдавать место она
+    # может лишь в своём доме, как все.
+    found = await houses()
+    mine = {cid: t for cid, t in found.items()
+            if await is_member(cid, message.from_user.id)}
+    if not mine:
+        await message.answer(NOT_NEIGHBOUR)
+        return
+    house_id, house = next(iter(mine.items()))
     await _run(
         f"""INSERT INTO {S}.park_spots (owner_id, place, floor, landmark, days,
-                hour_from, hour_to, free_hours, price)
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)""",
+                hour_from, hour_to, free_hours, price, house_id)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)""",
         message.from_user.id, data["place"], data["floor"], data["landmark"],
         data["days"], data["hour_from"], data["hour_to"],
-        data["free_hours"], data["price"])
+        data["free_hours"], data["price"], house_id)
+    await announce(message.from_user, data, house_id)
     sp = {"place": data["place"], "floor": data["floor"], "landmark": data["landmark"],
           "free_hours": data["free_hours"], "price": data["price"]}
     pct = await percent()
@@ -967,9 +1213,38 @@ async def save_spot(message: Message, state: FSMContext):
                     f"комиссия сервиса {pct}% с каждой сделки, на первый "
                     f"платный час нужно {rub(need)}. «💰 Баланс владельца».")
     await message.answer(
-        f"✅ <b>Место {spot_line(sp)} сдаётся</b>\n\n"
+        f"✅ <b>Место {spot_line(sp)} сдаётся</b> — соседям из чата "
+        f"«{html.escape(house)}».\n\n"
         f"{tariff_line(sp)}, {schedule_label(data['days'], data['hour_from'], data['hour_to'])}."
-        f"{note}", reply_markup=home_kb())
+        f"\n\nО новом месте я написала в домовой чат — чтобы соседи "
+        f"видели, кто сдаёт.{note}", reply_markup=home_kb())
+
+
+async def announce(user, data: dict, house_id: int):
+    """Новое место — в домовой чат, с именем владельца.
+
+    Это вторая защита после проверки членства: в большом чате
+    состоят и случайные люди. Сосед, которого никто не знает, виден
+    всем сразу, и администратор чата успеет его убрать.
+    """
+    name = html.escape(user.full_name or "Сосед")
+    if user.username:
+        name += f" (@{html.escape(user.username)})"
+    sp = {"place": data["place"], "floor": data["floor"],
+          "landmark": data["landmark"], "free_hours": data["free_hours"],
+          "price": data["price"]}
+    link = f"https://t.me/{BOT['username']}?start=go" if BOT["username"] else ""
+    try:
+        await BOT["bot"].send_message(
+            house_id,
+            f"🅿️ <b>{name}</b> сдаёт место {spot_line(sp)}\n"
+            f"{tariff_line(sp)}, "
+            f"{schedule_label(data['days'], data['hour_from'], data['hour_to'])}.\n\n"
+            f"<i>Не знаете этого соседа — напишите администратору чата.</i>",
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                InlineKeyboardButton(text="Открыть парковку", url=link)]]) if link else None)
+    except Exception as e:
+        logging.info(f"Парковка: объявление в чат {house_id} не ушло: {e}")
 
 
 # =====================================================================
@@ -992,6 +1267,7 @@ async def my_spots(call: CallbackQuery):
         toggle = ("▶️ Включить" if not sp["active"] else "⏸ Пауза")
         await call.message.answer(
             f"🅿️ <b>{spot_line(sp)}</b> — {state}\n"
+            f"🏠 {html.escape((await houses()).get(sp.get('house_id'), 'дом не подключён'))}\n"
             f"{tariff_line(sp)}, {schedule_label(sp['days'], sp['hour_from'], sp['hour_to'])}",
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
                 InlineKeyboardButton(text=toggle, callback_data=f"p_t_{sp['id']}"),

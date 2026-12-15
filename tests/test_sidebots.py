@@ -174,3 +174,143 @@ def test_без_токена_бот_не_стартует_и_акцент_не_�
     monkeypatch.delenv("WISH_BOT_TOKEN", raising=False)
     monkeypatch.delenv("PARK_BOT_TOKEN", raising=False)
     assert asyncio.run(sidebots.start("")) == []
+
+
+# --- парковка: только соседи из подключённого домового чата -----------
+
+import types as _types
+
+HOUSE, OTHER_HOUSE = -100111, -100222
+
+
+class FakeBot:
+    def __init__(self, members):
+        self.members = members          # {(чат, человек): статус}
+        self.asked = 0
+
+    async def get_chat_member(self, chat_id, user_id):
+        self.asked += 1
+        status = self.members.get((chat_id, user_id))
+        if status is None:
+            raise RuntimeError("user not found")
+        return _types.SimpleNamespace(status=status, is_member=status == "restricted")
+
+
+@pytest.fixture
+def house(monkeypatch):
+    parking._members.clear()
+    bot = FakeBot({(HOUSE, 1): "member", (HOUSE, 2): "administrator",
+                   (HOUSE, 3): "left", (OTHER_HOUSE, 4): "member"})
+    monkeypatch.setitem(parking.BOT, "bot", bot)
+
+    async def houses():
+        return {HOUSE: "ЖК Лесной", OTHER_HOUSE: "ЖК Речной"}
+
+    monkeypatch.setattr(parking, "houses", houses)
+    monkeypatch.setattr(parking.config, "is_admin", lambda uid: False)
+    yield bot
+    parking._members.clear()
+
+
+def test_сосед_это_тот_кого_телеграм_видит_в_чате(house):
+    assert asyncio.run(parking.is_member(HOUSE, 1))
+    assert asyncio.run(parking.is_member(HOUSE, 2))
+    assert not asyncio.run(parking.is_member(HOUSE, 3)), "вышел из чата — не сосед"
+    assert not asyncio.run(parking.is_member(HOUSE, 99)), "не нашёлся — не сосед"
+
+
+def test_ответ_телеграма_помним_а_не_спрашиваем_каждый_раз(house):
+    asyncio.run(parking.is_member(HOUSE, 1))
+    asyncio.run(parking.is_member(HOUSE, 1))
+    assert house.asked == 1
+
+
+def test_чужой_не_проходит_дальше_первого_экрана(house):
+    said = []
+
+    class Target:
+        async def answer(self, text, **kw):
+            said.append(text)
+
+    assert asyncio.run(parking.neighbour(Target(), 99)) is None
+    assert "только для соседей" in said[0]
+    assert asyncio.run(parking.neighbour(Target(), 1)) == {HOUSE: "ЖК Лесной"}
+
+
+def test_пока_ни_один_чат_не_подключён_парковка_закрыта(monkeypatch):
+    async def none():
+        return {}
+    monkeypatch.setattr(parking, "houses", none)
+    said = []
+
+    class Target:
+        async def answer(self, text, **kw):
+            said.append(text)
+
+    assert asyncio.run(parking.neighbour(Target(), 1)) is None
+    assert "/дом" in said[0]
+
+
+def _spots(monkeypatch, spots):
+    async def all_(sql, *a):
+        return [dict(s) for s in spots]
+
+    async def nothing():
+        return set()
+
+    async def rich(owner):
+        return 10_000
+
+    async def now():
+        return TUE_12
+
+    async def pct():
+        return 10
+
+    monkeypatch.setattr(parking, "_all", all_)
+    monkeypatch.setattr(parking, "busy_spots", nothing)
+    monkeypatch.setattr(parking, "balance", rich)
+    monkeypatch.setattr(parking, "local_now", now)
+    monkeypatch.setattr(parking, "percent", pct)
+
+
+SPOT = {"id": 1, "owner_id": 2, "house_id": HOUSE, "days": "1234567",
+        "hour_from": 0, "hour_to": 24, "free_hours": 1, "price": 1000,
+        "active": True, "place": "12", "floor": "-1", "landmark": ""}
+
+
+def test_сосед_видит_места_только_своего_дома(house, monkeypatch):
+    _spots(monkeypatch, [SPOT, dict(SPOT, id=2, owner_id=4, house_id=OTHER_HOUSE)])
+    seen = asyncio.run(parking.free_now(1, {HOUSE}))
+    assert [sp["id"] for sp, _ in seen] == [1]
+
+
+def test_владелец_ушёл_из_чата_и_его_место_пропало(house, monkeypatch):
+    _spots(monkeypatch, [dict(SPOT, owner_id=3)])
+    assert asyncio.run(parking.free_now(1, {HOUSE})) == []
+
+
+def test_место_без_дома_не_видно_никому(house, monkeypatch):
+    _spots(monkeypatch, [dict(SPOT, house_id=None)])
+    assert asyncio.run(parking.free_now(1, {HOUSE})) == []
+
+
+def test_старая_кнопка_не_пускает_к_чужому_месту(house):
+    """Кнопка из старого сообщения живёт долго — проверка на каждом шаге."""
+    assert asyncio.run(parking.house_of_spot(SPOT, 1)) == "ЖК Лесной"
+    assert asyncio.run(parking.house_of_spot(SPOT, 4)) == ""
+    assert asyncio.run(parking.house_of_spot(dict(SPOT, owner_id=3), 1)) == ""
+
+
+def test_в_заявке_видно_что_человек_из_домового_чата():
+    line = parking.contact_line({"name": "Анна", "phone": "+7999"}, "ЖК Лесной")
+    assert "состоит в чате «ЖК Лесной»" in line
+
+
+def test_чат_подключает_владелица_сервиса_а_не_кто_попало():
+    """Иначе мошенник завёл бы свой «домовой» чат и позвал туда соседей."""
+    import inspect
+    src = inspect.getsource(parking.bind_house)
+    assert "config.is_admin(user.id)" in src and "p_hok_" in src
+    decide = inspect.getsource(parking.decide_house)
+    assert "config.is_admin(call.from_user.id)" in decide
