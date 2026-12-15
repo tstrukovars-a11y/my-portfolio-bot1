@@ -21,6 +21,7 @@ import growth
 import public
 import repetitor
 import ping
+import news_channel
 import content_edit
 import race
 import cartoon
@@ -687,6 +688,7 @@ async def main():
     # Диагностика — первым роутером: она отвечает всем и должна
     # пережить поломку в любом другом разделе.
     dp.include_router(ping.router)
+    dp.include_router(news_channel.router)
     dp.include_router(content_edit.router)
     dp.include_router(planner.router)
     dp.include_router(banners.router)
