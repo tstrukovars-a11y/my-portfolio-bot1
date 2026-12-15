@@ -69,26 +69,99 @@ def test_в_выходные_будничное_место_закрыто():
     assert parking.minutes_left("12345", 9, 19, TUE_12) == 7 * 60
 
 
-def test_нельзя_взять_дольше_чем_открыто_место():
-    spot = {"days": "12345", "hour_from": 9, "hour_to": 19,
-            "free_hours": 1, "price": 1000}
-    hours = [h for h, _, _ in parking.hour_options(spot, TUE_12, 10_000, 10)]
-    assert hours == [1, 2, 3, 4, 6]
+# --- парковка: окно, брони, баланс ----------------------------------
+
+from datetime import timedelta as _td
+
+DAY = {"days": "12345", "hour_from": 9, "hour_to": 19, "free_hours": 1, "price": 1000}
+ROUND = {"days": "1234567", "hour_from": 0, "hour_to": 24, "free_hours": 1, "price": 1000}
+
+
+def test_окно_должно_целиком_влезать_в_график():
+    assert parking.offer(DAY, TUE_12, 6, [], 10_000, 10) == (5000, 500)
+    assert parking.offer(DAY, TUE_12, 8, [], 10_000, 10) is None, "до 20:00, а открыто до 19"
+    assert parking.offer(DAY, SAT_10, 1, [], 10_000, 10) is None, "в субботу будничное закрыто"
+
+
+def test_чужая_бронь_закрывает_только_своё_время():
+    booked = [(TUE_12 + _td(hours=2), TUE_12 + _td(hours=4))]       # 14:00–16:00
+    assert parking.offer(ROUND, TUE_12, 2, booked, 10_000, 10)        # 12–14 — впритык, можно
+    assert parking.offer(ROUND, TUE_12, 3, booked, 10_000, 10) is None
+    assert parking.offer(ROUND, TUE_12 + _td(hours=4), 2, booked, 10_000, 10)
 
 
 def test_без_баланса_у_владельца_виден_только_бесплатный_час():
     """Комиссию за платный вариант владелец не покроет и подтвердить
     не сможет — арендатор не должен такой вариант видеть."""
-    spot = {"days": "1234567", "hour_from": 0, "hour_to": 24,
-            "free_hours": 1, "price": 1000}
-    assert parking.hour_options(spot, TUE_12, 0, 10) == [(1, 0, 0)]
-    assert [h for h, _, _ in parking.hour_options(spot, TUE_12, 100, 10)] == [1, 2]
+    assert parking.offer(ROUND, TUE_12, 1, [], 0, 10) == (0, 0)
+    assert parking.offer(ROUND, TUE_12, 2, [], 0, 10) is None
+    assert parking.offer(ROUND, TUE_12, 2, [], 100, 10) == (1000, 100)
 
 
-def test_бесплатное_место_без_комиссии_и_без_баланса():
-    spot = {"days": "1234567", "hour_from": 0, "hour_to": 24,
-            "free_hours": 0, "price": 0}
-    assert len(parking.hour_options(spot, TUE_12, 0, 10)) == len(parking.HOUR_CHOICES)
+def test_бронь_наперёд_на_другой_день():
+    thursday_10 = TUE_12 + _td(days=2) - _td(hours=2)
+    assert parking.offer(DAY, thursday_10, 3, [], 10_000, 10) == (2000, 200)
+
+
+@pytest.mark.parametrize("cap, price, ok", [
+    (0, 1000, True), (1, 0, True), (1, 300, False),
+    (300, 300, True), (300, 301, False), (1000, 500, True)])
+def test_фильтр_по_цене_за_час(cap, price, ok):
+    assert parking.under_cap({"price": price}, cap) is ok
+
+
+def test_окно_подписано_по_человечески():
+    assert parking.window_label(TUE_12, 3) == "вт 15.12, 12:00–15:00"
+    assert parking.window_label(MON_23, 9) == "пн 14.12, 23:00–вт 15.12 08:00"
+
+
+def test_кнопки_поиска_влезают_в_телеграм():
+    longest = f"p_rq_{10**6}_20261216_{parking.NOW}_24"
+    assert len(longest.encode()) <= 64
+
+
+# --- «заберите машину»: только владелец, только после срока, не спамом ---
+
+from datetime import datetime as _dt
+
+END = _dt(2026, 12, 15, 18, 0)
+DONE_RENT = {"owner_id": 2, "renter_id": 1, "status": "done", "ends_at": END,
+             "left_at": None, "kicked_at": None}
+
+
+def test_до_конца_аренды_просить_нельзя():
+    active = dict(DONE_RENT, status="active")
+    ok, why = parking.may_kick(active, 2, END - _td(minutes=5))
+    assert not ok and "не кончилось" in why
+
+
+def test_после_срока_владелец_может_попросить():
+    assert parking.may_kick(DONE_RENT, 2, END + _td(minutes=1)) == (True, "")
+
+
+def test_просит_только_владелец():
+    assert parking.may_kick(DONE_RENT, 1, END + _td(minutes=1))[0] is False
+
+
+def test_не_чаще_раза_в_десять_минут():
+    kicked = dict(DONE_RENT, kicked_at=END + _td(minutes=1))
+    assert not parking.may_kick(kicked, 2, END + _td(minutes=5))[0]
+    assert parking.may_kick(kicked, 2, END + _td(minutes=12))[0]
+
+
+def test_уехал_значит_просить_не_о_чем():
+    gone = dict(DONE_RENT, left_at=END)
+    ok, why = parking.may_kick(gone, 2, END + _td(minutes=30))
+    assert not ok and "уехал" in why
+
+
+def test_в_домовой_чат_бот_ничего_не_пишет_сам():
+    """Объявления о новых местах убраны: всё — между двумя людьми."""
+    import inspect
+    src = inspect.getsource(parking)
+    assert "def announce" not in src
+    kick_src = inspect.getsource(parking.kick)
+    assert 'r["renter_id"]' in kick_src and "house" not in kick_src
 
 
 def test_в_домовом_чате_бот_не_откликается_на_чужие_команды():
@@ -251,26 +324,22 @@ def test_пока_ни_один_чат_не_подключён_парковка_
     assert "/дом" in said[0]
 
 
-def _spots(monkeypatch, spots):
+def _spots(monkeypatch, spots, taken=None):
     async def all_(sql, *a):
         return [dict(s) for s in spots]
 
-    async def nothing():
-        return set()
+    async def taken_of(ids):
+        return taken or {}
 
     async def rich(owner):
         return 10_000
-
-    async def now():
-        return TUE_12
 
     async def pct():
         return 10
 
     monkeypatch.setattr(parking, "_all", all_)
-    monkeypatch.setattr(parking, "busy_spots", nothing)
+    monkeypatch.setattr(parking, "taken_of", taken_of)
     monkeypatch.setattr(parking, "balance", rich)
-    monkeypatch.setattr(parking, "local_now", now)
     monkeypatch.setattr(parking, "percent", pct)
 
 
@@ -279,20 +348,42 @@ SPOT = {"id": 1, "owner_id": 2, "house_id": HOUSE, "days": "1234567",
         "active": True, "place": "12", "floor": "-1", "landmark": ""}
 
 
+def _found(viewer, houses_, hours=3, cap=0):
+    return [(sp["id"], amount) for sp, amount, _ in
+            asyncio.run(parking.search(viewer, houses_, TUE_12, hours, cap))]
+
+
 def test_сосед_видит_места_только_своего_дома(house, monkeypatch):
     _spots(monkeypatch, [SPOT, dict(SPOT, id=2, owner_id=4, house_id=OTHER_HOUSE)])
-    seen = asyncio.run(parking.free_now(1, {HOUSE}))
-    assert [sp["id"] for sp, _ in seen] == [1]
+    assert [i for i, _ in _found(1, {HOUSE})] == [1]
 
 
 def test_владелец_ушёл_из_чата_и_его_место_пропало(house, monkeypatch):
     _spots(monkeypatch, [dict(SPOT, owner_id=3)])
-    assert asyncio.run(parking.free_now(1, {HOUSE})) == []
+    assert _found(1, {HOUSE}) == []
 
 
 def test_место_без_дома_не_видно_никому(house, monkeypatch):
     _spots(monkeypatch, [dict(SPOT, house_id=None)])
-    assert asyncio.run(parking.free_now(1, {HOUSE})) == []
+    assert _found(1, {HOUSE}) == []
+
+
+def test_сначала_дешёвые_и_фильтр_по_цене(house, monkeypatch):
+    _spots(monkeypatch, [SPOT, dict(SPOT, id=2, price=300), dict(SPOT, id=3, price=0)])
+    assert _found(1, {HOUSE}) == [(3, 0), (2, 600), (1, 2000)]
+    assert [i for i, _ in _found(1, {HOUSE}, cap=500)] == [3, 2]
+    assert [i for i, _ in _found(1, {HOUSE}, cap=1)] == [3]
+
+
+def test_занятое_на_это_время_не_показывается(house, monkeypatch):
+    _spots(monkeypatch, [SPOT, dict(SPOT, id=2)],
+           taken={1: [(TUE_12 + _td(hours=1), TUE_12 + _td(hours=2))]})
+    assert [i for i, _ in _found(1, {HOUSE})] == [2]
+
+
+def test_своё_место_себе_не_предлагается(house, monkeypatch):
+    _spots(monkeypatch, [SPOT])
+    assert _found(2, {HOUSE}) == []
 
 
 def test_старая_кнопка_не_пускает_к_чужому_месту(house):

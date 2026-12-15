@@ -5,10 +5,13 @@
 # сидят в одном чате — но договориться там неудобно: сообщение тонет,
 # непонятно, свободно ли сейчас, сколько стоит и кому переводить.
 #
-# Бот делает три вещи. Показывает только те места, которые свободны
-# прямо сейчас — по графику владельца и без тех, что уже заняты.
-# Считает, сколько стоит выбранное время. И ведёт отсчёт: оба видят,
-# до скольки оплачено, и бот сам скажет, когда время выходит.
+# Бот — витрина мест с поиском. Человек выбирает день, время заезда и
+# сколько часов нужно, — и видит только те места, что свободны в это
+# окно по графику владельца и без чужих броней, от дешёвых к дорогим, с
+# фильтром по цене за час. Бронировать можно наперёд. Дальше всё идёт
+# между двумя людьми: заявка, перевод, подтверждение, отсчёт, а если
+# машина не уехала вовремя — кнопка «заберите машину» у владельца. В
+# домовой чат бот не пишет ничего, кроме ответа на прямую команду.
 #
 # ДЕНЬГИ. Арендатор переводит владельцу места напрямую, по СБП, на
 # номер из бота. Бот перевода не видит — поэтому отсчёт начинается,
@@ -21,9 +24,7 @@
 # состоит в таком чате, — Телеграм отвечает на это сам, бот спрашивает
 # его при каждом действии. Иначе любой с ботом в руках выставил бы
 # несуществующее место и собрал переводы. Каждый видит места только
-# своего дома; ушёл из чата — его места пропадают из списка. А о каждом
-# новом месте бот пишет в домовой чат: сосед, которого никто не знает,
-# виден всем сразу.
+# своего дома; ушёл из чата — его места пропадают из списка.
 #
 # Комиссия сервиса берётся с владельца места, а не с перевода. Владелец
 # заранее пополняет баланс, и при каждой подтверждённой сделке с него
@@ -59,9 +60,14 @@ MEMBER_TTL = 30 * 60               # сколько помним ответ «с
 FEE_DEFAULT = 10
 HOLD_MINUTES = 20                  # сколько заявка ждёт ответа владельца
 WARN_MINUTES = 15                  # за сколько до конца напомнить
-HOUR_CHOICES = (1, 2, 3, 4, 6, 8, 12)
+HOUR_CHOICES = (1, 2, 3, 4, 6, 8, 12, 24)
+DAYS_AHEAD = 7                     # на сколько дней вперёд можно бронировать
+PRICE_CAPS = (0, 1, 300, 500, 1000)  # 0 — любая цена, 1 — только бесплатные
+KICK_EVERY = 10                    # не чаще раза в 10 минут «заберите машину»
+KICK_WINDOW_HOURS = 48             # сколько после конца аренды можно просить
 
-WAIT, ACTIVE, DONE, GONE = "wait", "active", "done", "gone"
+WAIT, BOOKED, ACTIVE, DONE, GONE = "wait", "booked", "active", "done", "gone"
+HOLDING = (WAIT, BOOKED, ACTIVE)   # эти занимают место на своё время
 
 DAY_NAMES = ["пн", "вт", "ср", "чт", "пт", "сб", "вс"]
 
@@ -179,24 +185,47 @@ def minutes_left(days: str, hour_from: int, hour_to: int, now: datetime) -> int:
     return 0
 
 
-def hour_options(spot: dict, now: datetime, balance: int, percent: int) -> list:
-    """[(часы, к оплате, комиссия)] — что можно выбрать прямо сейчас.
+def overlaps(a_start: datetime, a_end: datetime,
+             b_start: datetime, b_end: datetime) -> bool:
+    return a_start < b_end and b_start < a_end
 
-    Режем по двум границам: по графику владельца и по его балансу —
-    вариант, комиссию за который владелец не покроет, он подтвердить не
-    сможет, и арендатор зря прождёт.
+
+def offer(spot: dict, start: datetime, hours: int, taken: list,
+          balance: int, percent: int):
+    """(к оплате, комиссия), если место можно взять на это окно, иначе None.
+
+    Три границы: график владельца должен покрывать окно целиком, окно не
+    должно задевать чужие заявки и брони (taken — их начала и концы), а
+    комиссию за сделку владелец должен покрыть балансом: иначе он не
+    сможет подтвердить, и человек зря прождёт.
     """
-    left = minutes_left(spot["days"], spot["hour_from"], spot["hour_to"], now)
-    out = []
-    for hours in HOUR_CHOICES:
-        if hours * 60 > left:
-            break
-        amount = price_for(hours, spot["free_hours"], spot["price"])
-        fee = fee_for(amount, percent)
-        if fee > balance:
-            break
-        out.append((hours, amount, fee))
-    return out
+    if minutes_left(spot["days"], spot["hour_from"], spot["hour_to"], start) < hours * 60:
+        return None
+    end = start + timedelta(hours=hours)
+    if any(overlaps(start, end, a, b) for a, b in taken):
+        return None
+    amount = price_for(hours, spot["free_hours"], spot["price"])
+    fee = fee_for(amount, percent)
+    if fee > balance:
+        return None
+    return amount, fee
+
+
+def under_cap(spot: dict, cap: int) -> bool:
+    """Фильтр «цена за час»: 0 — любая, 1 — только бесплатные."""
+    if cap == 0:
+        return True
+    if cap == 1:
+        return not spot["price"]
+    return (spot["price"] or 0) <= cap
+
+
+def window_label(start: datetime, hours: int) -> str:
+    end = start + timedelta(hours=hours)
+    day = f"{DAY_NAMES[start.weekday()]} {start:%d.%m}"
+    tail = f"{end:%H:%M}" if end.date() == start.date() else \
+        f"{DAY_NAMES[end.weekday()]} {end:%d.%m} {end:%H:%M}"
+    return f"{day}, {start:%H:%M}–{tail}"
 
 
 def left_label(ends_at: datetime, now: datetime) -> str:
@@ -246,6 +275,9 @@ async def ensure_tables():
             starts_at TIMESTAMP, ends_at TIMESTAMP,
             ext_hours INT DEFAULT 0, ext_amount INT DEFAULT 0, ext_fee INT DEFAULT 0,
             counter_msg BIGINT, warned BOOLEAN DEFAULT FALSE)""")
+        for column in ("left_at TIMESTAMP", "kicked_at TIMESTAMP"):
+            await conn.execute(f"ALTER TABLE {S}.park_rents "
+                               f"ADD COLUMN IF NOT EXISTS {column}")
         await conn.execute(f"""
         CREATE TABLE IF NOT EXISTS {S}.park_wallet (
             owner_id BIGINT PRIMARY KEY, balance INT DEFAULT 0,
@@ -443,31 +475,50 @@ async def house_of_spot(sp: dict, user_id: int) -> str:
 
 
 async def busy_spots() -> set:
-    rows = await _all(f"SELECT spot_id FROM {S}.park_rents "
-                      f"WHERE status IN ('wait', 'active')")
+    """Места, где прямо сейчас стоит машина или ждёт ответа заявка."""
+    now = utcnow()
+    rows = await _all(f"""SELECT spot_id FROM {S}.park_rents
+                          WHERE status='wait'
+                             OR (status IN ('booked','active')
+                                 AND starts_at <= $1 AND ends_at > $1)""", now)
     return {r["spot_id"] for r in rows}
 
 
-async def free_now(viewer: int, house_ids) -> list:
-    """Места, которые можно взять прямо сейчас: (место, варианты часов).
+async def taken_of(spot_ids) -> dict:
+    """{место: [(начало, конец) по местному времени]} — заявки и брони."""
+    tz = timedelta(hours=await tz_hours())
+    rows = await _all(f"""SELECT spot_id, starts_at, ends_at FROM {S}.park_rents
+                          WHERE status IN ('wait','booked','active')
+                            AND starts_at IS NOT NULL AND ends_at > $1""", utcnow())
+    out = {}
+    for r in rows:
+        if r["spot_id"] in spot_ids:
+            out.setdefault(r["spot_id"], []).append(
+                (r["starts_at"] + tz, r["ends_at"] + tz))
+    return out
 
-    Только в домах смотрящего — и только у тех владельцев, кто всё ещё
+
+async def search(viewer: int, house_ids, start: datetime, hours: int,
+                 cap: int = 0) -> list:
+    """[(место, к оплате, комиссия)] на окно — от дешёвых к дорогим.
+
+    Только в домах смотрящего и только у тех владельцев, кто всё ещё
     в чате дома: ушёл из чата — место пропало.
     """
-    now = await local_now()
     pct = await percent()
-    busy = await busy_spots()
+    spots = [sp for sp in await _all(f"SELECT * FROM {S}.park_spots WHERE active ORDER BY id")
+             if sp["owner_id"] != viewer and sp.get("house_id") in house_ids
+             and under_cap(sp, cap)]
+    taken = await taken_of({sp["id"] for sp in spots})
     out = []
-    for sp in await _all(f"SELECT * FROM {S}.park_spots WHERE active ORDER BY id"):
-        if sp["id"] in busy or sp["owner_id"] == viewer:
-            continue
-        if sp.get("house_id") not in house_ids:
-            continue
+    for sp in spots:
         if not await is_member(sp["house_id"], sp["owner_id"]):
             continue
-        options = hour_options(sp, now, await balance(sp["owner_id"]), pct)
-        if options:
-            out.append((sp, options))
+        got = offer(sp, start, hours, taken.get(sp["id"], []),
+                    await balance(sp["owner_id"]), pct)
+        if got:
+            out.append((sp, *got))
+    out.sort(key=lambda x: (x[1], x[0]["id"]))
     return out
 
 
@@ -525,10 +576,10 @@ def home_kb() -> InlineKeyboardMarkup:
 
 
 HOME = ("🚗 <b>Парковка соседей</b>\n\n"
-        "Здесь видны места, которые свободны прямо сейчас, — и можно сдать "
-        "своё, пока оно пустует.\n\n"
-        "Оплата — переводом владельцу места напрямую. Отсчёт времени "
-        "начинается, когда владелец подтвердит, что деньги пришли.")
+        "Найдите место на нужный день и время — с фильтром по цене — или "
+        "сдайте своё, пока оно пустует.\n\n"
+        "Всё — между вами и соседом: заявка, перевод напрямую владельцу, "
+        "его подтверждение. В домовой чат бот ничего не пишет.")
 
 
 @router.message(F.chat.type.in_({"group", "supergroup"}),
@@ -546,9 +597,11 @@ async def in_group(message: Message):
         await message.answer("🏠 Этот чат ещё не подключён к парковке. "
                              "Администратор чата — напишите /дом.")
         return
-    count = len(await free_now(0, {message.chat.id}))
+    now = (await local_now()).replace(second=0, microsecond=0)
+    count = len(await search(0, {message.chat.id}, now, 1))
     await message.answer(
-        f"🚗 Свободных мест сейчас: {count}. Снять или сдать — в личке с ботом.",
+        f"🚗 Свободно прямо сейчас: {count}. Найти место на любой день, "
+        f"снять или сдать — в личке с ботом.",
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
             InlineKeyboardButton(text="Открыть парковку", url=link)]]))
 
@@ -663,80 +716,174 @@ async def back_home(call: CallbackQuery, state: FSMContext):
 
 
 # =====================================================================
-# АРЕНДАТОР
+# АРЕНДАТОР: ПОИСК
 # =====================================================================
+#
+# Поиск — три шага кнопками: день, время заезда, сколько часов. Всё,
+# что выбрано, едет в данных кнопки: «p_q_20261216_10_3_0» — день, час,
+# часы, потолок цены. Так шаг назад и фильтр по цене не требуют помнить
+# разговор, а старая кнопка ведёт ровно туда, куда вела.
+
+NOW = "nw"           # «сейчас» вместо часа заезда
+
+
+def _back(data: str) -> list:
+    return [InlineKeyboardButton(text="⇦", callback_data=data)]
+
 
 @router.callback_query(F.data == "p_find")
 async def find(call: CallbackQuery):
     await call.answer()
-    mine = await neighbour(call.message, call.from_user.id)
-    if not mine:
+    if not await neighbour(call.message, call.from_user.id):
         return
-    found = await free_now(call.from_user.id, set(mine))
-    if not found:
-        await call.message.answer(
-            "Сейчас свободных мест нет. Загляните позже — места "
-            "открываются по графику владельцев.",
-            reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-                InlineKeyboardButton(text="🔄 Проверить ещё раз", callback_data="p_find")]]))
-        return
-    rows = [[InlineKeyboardButton(
-        text=f"№ {sp['place']} · {sp['floor'] or '—'} эт. · {tariff_line(sp)}"[:64],
-        callback_data=f"p_s_{sp['id']}")] for sp, _ in found]
-    rows.append([InlineKeyboardButton(text="⇦", callback_data="p_home")])
-    await call.message.answer(f"🔎 <b>Свободно сейчас: {len(found)}</b>",
+    today = (await local_now()).date()
+    days = [today + timedelta(days=i) for i in range(DAYS_AHEAD)]
+    label = lambda d, i: ("Сегодня" if i == 0 else "Завтра" if i == 1
+                          else f"{DAY_NAMES[d.weekday()]} {d:%d.%m}")
+    buttons = [InlineKeyboardButton(text=label(d, i), callback_data=f"p_qd_{d:%Y%m%d}")
+               for i, d in enumerate(days)]
+    rows = [buttons[:2], buttons[2:5], buttons[5:], _back("p_home")]
+    await call.message.answer("📅 <b>Когда нужно место?</b>",
                               reply_markup=InlineKeyboardMarkup(inline_keyboard=rows))
 
 
-@router.callback_query(F.data.startswith("p_s_"))
-async def spot_card(call: CallbackQuery):
-    sp = await spot(int(call.data[len("p_s_"):]))
+def _day(code: str):
+    return datetime.strptime(code, "%Y%m%d")
+
+
+@router.callback_query(F.data.startswith("p_qd_"))
+async def pick_day(call: CallbackQuery):
     await call.answer()
-    if not sp or not await house_of_spot(sp, call.from_user.id):
+    code = call.data[len("p_qd_"):]
+    day = _day(code)
+    now = await local_now()
+    hours = range(24)
+    buttons = []
+    if day.date() == now.date():
+        buttons.append(InlineKeyboardButton(text="Сейчас", callback_data=f"p_qh_{code}_{NOW}"))
+        hours = range(now.hour + 1, 24)
+    elif day.date() < now.date():
+        await call.message.answer("Этот день уже прошёл — выберите другой.")
+        return
+    buttons += [InlineKeyboardButton(text=f"{h:02d}:00", callback_data=f"p_qh_{code}_{h:02d}")
+                for h in hours]
+    rows = [buttons[i:i + 6] for i in range(0, len(buttons), 6)] + [_back("p_find")]
+    await call.message.answer(
+        f"🕐 <b>{DAY_NAMES[day.weekday()]} {day:%d.%m} — во сколько заехать?</b>",
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=rows))
+
+
+@router.callback_query(F.data.startswith("p_qh_"))
+async def pick_start(call: CallbackQuery):
+    await call.answer()
+    _, _, code, h = call.data.split("_")
+    buttons = [InlineKeyboardButton(text=f"{n} ч", callback_data=f"p_q_{code}_{h}_{n}_0")
+               for n in HOUR_CHOICES]
+    rows = [buttons[:4], buttons[4:], _back(f"p_qd_{code}")]
+    await call.message.answer("⏳ <b>На сколько часов?</b>",
+                              reply_markup=InlineKeyboardMarkup(inline_keyboard=rows))
+
+
+async def window_start(code: str, h: str):
+    """Начало окна по местному времени, или None, если оно уже прошло."""
+    now = await local_now()
+    if h == NOW:
+        return now.replace(second=0, microsecond=0)
+    start = _day(code).replace(hour=int(h))
+    return start if start > now - timedelta(minutes=30) else None
+
+
+CAP_LABEL = {0: "Любая", 1: "Бесплатно", 300: "до 300 ₽/ч",
+             500: "до 500 ₽/ч", 1000: "до 1000 ₽/ч"}
+
+
+@router.callback_query(F.data.startswith("p_q_"))
+async def results(call: CallbackQuery):
+    await call.answer()
+    mine = await neighbour(call.message, call.from_user.id)
+    if not mine:
+        return
+    _, _, code, h, hours, cap = call.data.split("_")
+    hours, cap = int(hours), int(cap)
+    start = await window_start(code, h)
+    if not start:
+        await call.message.answer("Это время уже прошло — выберите другое.",
+                                  reply_markup=InlineKeyboardMarkup(
+                                      inline_keyboard=[_back("p_find")]))
+        return
+    found = await search(call.from_user.id, set(mine), start, hours, cap)
+    base = f"{code}_{h}_{hours}"
+    rows = [[InlineKeyboardButton(
+        text=(f"№ {sp['place']} · {sp['floor'] or '—'} эт. · "
+              f"{'бесплатно' if not amount else rub(amount)}")[:64],
+        callback_data=f"p_b_{sp['id']}_{base}")] for sp, amount, _ in found[:20]]
+    caps = [InlineKeyboardButton(text=("✓ " if c == cap else "") + CAP_LABEL[c],
+                                 callback_data=f"p_q_{base}_{c}") for c in PRICE_CAPS]
+    rows += [caps[:3], caps[3:],
+             [InlineKeyboardButton(text="✏️ Другое время", callback_data="p_find")]]
+    head = f"🔎 <b>{window_label(start, hours)}</b>\n\n"
+    if found:
+        head += (f"Свободно: {len(found)}" + (f", показаны 20 самых дешёвых" if len(found) > 20 else "")
+                 + ". Цена — за всё время. Фильтр по цене за час — ниже.")
+    else:
+        head += ("Свободных мест на это время нет. Попробуйте другое время "
+                 "или снимите фильтр по цене.")
+    await call.message.answer(head, reply_markup=InlineKeyboardMarkup(inline_keyboard=rows))
+
+
+@router.callback_query(F.data.startswith("p_b_"))
+async def spot_card(call: CallbackQuery):
+    await call.answer()
+    _, _, spot_id, code, h, hours = call.data.split("_")
+    sp = await spot(int(spot_id))
+    house = await house_of_spot(sp, call.from_user.id) if sp else ""
+    if not house:
         await call.message.answer("Это место вам недоступно.")
         return
-    if sp["id"] in await busy_spots():
-        await call.message.answer("Это место только что заняли.")
+    start = await window_start(code, h)
+    hours = int(hours)
+    got = None
+    if start:
+        taken = (await taken_of({sp["id"]})).get(sp["id"], [])
+        got = offer(sp, start, hours, taken, await balance(sp["owner_id"]), await percent())
+    if not got:
+        await call.message.answer("Это место на это время уже недоступно.",
+                                  reply_markup=InlineKeyboardMarkup(
+                                      inline_keyboard=[_back(f"p_q_{code}_{h}_{hours}_0")]))
         return
-    now = await local_now()
-    options = hour_options(sp, now, await balance(sp["owner_id"]), await percent())
-    if not options:
-        await call.message.answer("Это место сейчас недоступно.")
-        return
-    left = minutes_left(sp["days"], sp["hour_from"], sp["hour_to"], now)
-    rows = [[InlineKeyboardButton(
-        text=f"{h} ч · {'бесплатно' if not amount else rub(amount)}",
-        callback_data=f"p_h_{sp['id']}_{h}")] for h, amount, _ in options]
-    rows.append([InlineKeyboardButton(text="⇦ К списку", callback_data="p_find")])
+    amount, _ = got
     await call.message.answer(
-        f"🅿️ <b>{spot_line(sp)}</b>\n\n"
+        f"🅿️ <b>{spot_line(sp)}</b>\n🏠 {html.escape(house)}\n\n"
+        f"Когда: {window_label(start, hours)}\n"
         f"Тариф: {tariff_line(sp)}\n"
-        f"График: {schedule_label(sp['days'], sp['hour_from'], sp['hour_to'])}\n"
-        f"Можно занять на {left_label(now + timedelta(minutes=left), now)}.\n\n"
-        f"На сколько?",
-        reply_markup=InlineKeyboardMarkup(inline_keyboard=rows))
+        f"К оплате: <b>{'бесплатно' if not amount else rub(amount)}</b>\n\n"
+        f"<i>Заявка уйдёт владельцу лично. Переводите ему, когда увидите "
+        f"его номер, — время начнётся, когда он подтвердит, что деньги пришли.</i>",
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="📨 Подать заявку",
+                                  callback_data=f"p_rq_{sp['id']}_{code}_{h}_{hours}")],
+            _back(f"p_q_{code}_{h}_{hours}_0")]))
 
 
 class Renting(StatesGroup):
     phone = State()
 
 
-@router.callback_query(F.data.startswith("p_h_"))
-async def pick_hours(call: CallbackQuery, state: FSMContext):
-    _, _, spot_id, hours = call.data.split("_")
+@router.callback_query(F.data.startswith("p_rq_"))
+async def ask_request(call: CallbackQuery, state: FSMContext):
+    _, _, spot_id, code, h, hours = call.data.split("_")
+    await call.answer()
     me = await person(call.from_user.id)
     if not me or not me.get("phone"):
         # Номер нужен владельцу: он увидит, кому сдал, и сможет
-        # позвонить, если машина встала не туда.
-        await call.answer()
+        # позвонить, если машина встала не туда или не уехала.
         await state.set_state(Renting.phone)
-        await state.update_data(spot=int(spot_id), hours=int(hours))
+        await state.update_data(spot=int(spot_id), code=code, h=h, hours=int(hours))
         await call.message.answer(
             "Владельцу нужен ваш номер — чтобы знать, кому сдал место. "
             "Нажмите кнопку внизу.", reply_markup=PHONE_KB)
         return
-    await call.answer()
-    await request(call.message, call.from_user, int(spot_id), int(hours))
+    await request(call.message, call.from_user, int(spot_id), code, h, int(hours))
 
 
 @router.message(Renting.phone, F.contact)
@@ -745,7 +892,8 @@ async def got_phone(message: Message, state: FSMContext):
     data = await state.get_data()
     await state.clear()
     await message.answer("Спасибо, номер сохранён.", reply_markup=ReplyKeyboardRemove())
-    await request(message, message.from_user, data["spot"], data["hours"])
+    await request(message, message.from_user, data["spot"], data["code"],
+                  data["h"], data["hours"])
 
 
 @router.message(Renting.phone)
@@ -754,9 +902,9 @@ async def need_button(message: Message):
                          reply_markup=PHONE_KB)
 
 
-async def request(target, user, spot_id: int, hours: int):
-    """Заявка владельцу. Место сразу пропадает из списка у остальных:
-    иначе двое переведут деньги за одно и то же время."""
+async def request(target, user, spot_id: int, code: str, h: str, hours: int):
+    """Заявка владельцу. Окно сразу занято для остальных: иначе двое
+    переведут деньги за одно и то же время."""
     sp = await spot(spot_id)
     if not sp or not sp["active"]:
         await target.answer("Место больше не сдаётся.")
@@ -766,37 +914,44 @@ async def request(target, user, spot_id: int, hours: int):
         await target.answer("Это место вам недоступно: сдавать и снимать могут "
                             "только соседи из одного домового чата.")
         return
-    now = await local_now()
-    pct = await percent()
-    options = {h: (a, f) for h, a, f in
-               hour_options(sp, now, await balance(sp["owner_id"]), pct)}
-    if hours not in options:
-        await target.answer("Этот вариант уже недоступен. Откройте место заново.")
+    start = await window_start(code, h)
+    taken = (await taken_of({sp["id"]})).get(sp["id"], []) if start else []
+    got = offer(sp, start, hours, taken, await balance(sp["owner_id"]),
+                await percent()) if start else None
+    if not got:
+        await target.answer("Это время уже недоступно. Найдите место заново.")
         return
-    amount, fee = options[hours]
+    amount, fee = got
+    tz = timedelta(hours=await tz_hours())
+    starts, ends = start - tz, start - tz + timedelta(hours=hours)
 
+    # Проверка и запись — одним запросом: двое, нажавшие одновременно,
+    # не получат одно окно на двоих.
     row = await _one(
         f"""INSERT INTO {S}.park_rents
-                (spot_id, owner_id, renter_id, hours, amount, fee, status, created_at)
-            SELECT $1, $2, $3, $4, $5, $6, 'wait', $7
+                (spot_id, owner_id, renter_id, hours, amount, fee, status,
+                 created_at, starts_at, ends_at)
+            SELECT $1, $2, $3, $4, $5, $6, 'wait', $7, $8, $9
             WHERE NOT EXISTS (SELECT 1 FROM {S}.park_rents
-                              WHERE spot_id=$1 AND status IN ('wait', 'active'))
+                              WHERE spot_id=$1 AND status IN ('wait','booked','active')
+                                AND starts_at < $9 AND ends_at > $8)
             RETURNING id""",
-        spot_id, sp["owner_id"], user.id, hours, amount, fee, utcnow())
+        spot_id, sp["owner_id"], user.id, hours, amount, fee, utcnow(), starts, ends)
     if not row:
-        await target.answer("Это место только что заняли — выберите другое.")
+        await target.answer("Это время только что заняли — выберите другое.")
         return
 
+    when = window_label(start, hours)
     owner = await person(sp["owner_id"])
     renter = await person(user.id)
     pay = (f"Переведите <b>{rub(amount)}</b> владельцу по СБП:\n"
            f"{contact_line(owner, house)}\n\n"
-           f"Как только владелец подтвердит, что деньги пришли, начнётся "
-           f"отсчёт {hours} ч." if amount else
-           f"Это бесплатно. Ждём, пока владелец подтвердит — тогда начнётся "
-           f"отсчёт {hours} ч.")
+           f"Как только владелец подтвердит, что деньги пришли, место ваше."
+           if amount else
+           f"Это бесплатно. Владелец: {contact_line(owner, house)}\n\n"
+           f"Ждём, пока он подтвердит.")
     await target.answer(
-        f"📨 <b>Заявка отправлена</b>\n\n{spot_line(sp)}\n\n{pay}\n\n"
+        f"📨 <b>Заявка отправлена</b>\n\n{spot_line(sp)}\n{when}\n\n{pay}\n\n"
         f"<i>Если владелец не ответит за {HOLD_MINUTES} минут, заявка "
         f"снимется сама.</i>",
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
@@ -809,9 +964,10 @@ async def request(target, user, spot_id: int, hours: int):
     try:
         await BOT["bot"].send_message(
             sp["owner_id"],
-            f"🚗 <b>Хотят ваше место {spot_line(sp)}</b>\n\n"
+            f"🚗 <b>Заявка на ваше место {spot_line(sp)}</b>\n\n"
+            f"Когда: {when}\n"
             f"Кто: {contact_line(renter, house)}\n"
-            f"На {hours} ч, к оплате {rub(amount)} на ваш номер.{fee_line}\n\n"
+            f"К оплате {rub(amount)} на ваш номер.{fee_line}\n\n"
             f"Проверьте перевод и подтвердите.",
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[
                 [InlineKeyboardButton(text=ok_text, callback_data=f"p_ok_{row['id']}")],
@@ -854,6 +1010,18 @@ async def counter_text(r: dict, sp: dict) -> str:
             f"<i>Обновляется само. За {WARN_MINUTES} минут до конца напомню.</i>")
 
 
+async def begin(r: dict):
+    """Время пошло: отсчёт арендатору, весточка владельцу."""
+    sp = await spot(r["spot_id"])
+    try:
+        counter = await BOT["bot"].send_message(
+            r["renter_id"], await counter_text(r, sp), reply_markup=counter_kb(r["id"]))
+        await _run(f"UPDATE {S}.park_rents SET counter_msg=$2 WHERE id=$1",
+                   r["id"], counter.message_id)
+    except Exception as e:
+        logging.warning(f"Парковка: отсчёт арендатору не ушёл: {e}")
+
+
 @router.callback_query(F.data.startswith("p_ok_"))
 async def owner_ok(call: CallbackQuery):
     r = await rent(int(call.data[len("p_ok_"):]))
@@ -867,11 +1035,24 @@ async def owner_ok(call: CallbackQuery):
         await call.answer("На балансе не хватает на комиссию. Пополните — "
                           "«💰 Баланс владельца».", show_alert=True)
         return
-    start_at = utcnow()
-    ends_at = start_at + timedelta(hours=r["hours"])
-    done = await _run(
-        f"""UPDATE {S}.park_rents SET status='active', starts_at=$2, ends_at=$3
-            WHERE id=$1 AND status='wait'""", r["id"], start_at, ends_at)
+    now = utcnow()
+    status = ACTIVE if r["starts_at"] <= now else BOOKED
+    starts, ends = r["starts_at"], r["ends_at"]
+    if status == ACTIVE and starts < now:
+        # Пока владелец проверял перевод, время уже шло. Оплачено —
+        # столько-то часов, и их отсчитываем от подтверждения, если
+        # за ними не стоит чужая бронь.
+        later = now + timedelta(hours=r["hours"])
+        clash = await _one(f"""SELECT 1 FROM {S}.park_rents
+                               WHERE spot_id=$1 AND id<>$2
+                                 AND status IN ('wait','booked','active')
+                                 AND starts_at < $3 AND ends_at > $4""",
+                           r["spot_id"], r["id"], later, ends)
+        if not clash:
+            starts, ends = now, later
+    done = await _run(f"""UPDATE {S}.park_rents SET status=$2, starts_at=$3, ends_at=$4
+                          WHERE id=$1 AND status='wait'""",
+                      r["id"], status, starts, ends)
     if not done.endswith("1"):
         await call.answer("Заявка уже не ждёт", show_alert=True)
         return
@@ -882,22 +1063,21 @@ async def owner_ok(call: CallbackQuery):
     sp = await spot(r["spot_id"])
     renter = await person(r["renter_id"])
     owner = await person(r["owner_id"])
-    r = await rent(r["id"])
-    ends = await to_local(ends_at)
+    when = window_label(await to_local(starts), r["hours"])
     await call.message.answer(
-        f"✅ Место сдано до <b>{ends:%H:%M}</b>.\n\nАрендатор: {contact_line(renter)}"
+        f"✅ Место сдано: {when}.\n\nАрендатор: {contact_line(renter)}"
         + (f"\n\nКомиссия {rub(r['fee'])} списана с баланса." if r["fee"] else ""))
     try:
-        sent = await BOT["bot"].send_message(
+        await BOT["bot"].send_message(
             r["renter_id"],
-            f"✅ <b>Владелец подтвердил.</b> Место ваше.\n\n"
-            f"{spot_line(sp)}\nВладелец: {contact_line(owner)}")
-        counter = await BOT["bot"].send_message(
-            r["renter_id"], await counter_text(r, sp), reply_markup=counter_kb(r["id"]))
-        await _run(f"UPDATE {S}.park_rents SET counter_msg=$2 WHERE id=$1",
-                   r["id"], counter.message_id)
+            f"✅ <b>Владелец подтвердил.</b> Место ваше: {when}.\n\n"
+            f"{spot_line(sp)}\nВладелец: {contact_line(owner)}"
+            + ("" if status == ACTIVE else
+               "\n\nКогда время начнётся, пришлю отсчёт."))
     except Exception as e:
         logging.warning(f"Парковка: арендатор не узнал о подтверждении: {e}")
+    if status == ACTIVE:
+        await begin(await rent(r["id"]))
 
 
 @router.callback_query(F.data.startswith("p_no_"))
@@ -918,7 +1098,7 @@ async def owner_no(call: CallbackQuery):
 
 
 # =====================================================================
-# АРЕНДАТОР: ПРОДЛИТЬ, ЗАКОНЧИТЬ
+# АРЕНДАТОР: ПРОДЛИТЬ, УЕХАТЬ. ВЛАДЕЛЕЦ: «ЗАБЕРИТЕ МАШИНУ»
 # =====================================================================
 
 @router.callback_query(F.data.startswith("p_ext_"))
@@ -936,6 +1116,14 @@ async def extend(call: CallbackQuery):
                     ends_local - timedelta(minutes=1)) < 61:
         await call.answer("По графику владельца дальше место занимать нельзя.",
                           show_alert=True)
+        return
+    # Следующий час не должен задевать чужую бронь.
+    nxt = await _one(f"""SELECT 1 FROM {S}.park_rents
+                         WHERE spot_id=$1 AND id<>$2 AND status IN ('wait','booked','active')
+                           AND starts_at < $3 AND ends_at > $4""",
+                     r["spot_id"], r["id"], r["ends_at"] + timedelta(hours=1), r["ends_at"])
+    if nxt:
+        await call.answer("Следующий час уже забронировал другой сосед.", show_alert=True)
         return
     # Продление — тот же тариф с того часа, на котором остановились:
     # бесплатный час уже использован в начале.
@@ -1011,45 +1199,121 @@ async def extend_no(call: CallbackQuery):
         pass
 
 
-@router.callback_query(F.data.startswith("p_end_"))
-async def finish_early(call: CallbackQuery):
-    r = await rent(int(call.data[len("p_end_"):]))
-    if not r or r["renter_id"] != call.from_user.id or r["status"] != ACTIVE:
-        await call.answer("Аренда уже закончилась")
+@router.callback_query(F.data.startswith("p_end_") | F.data.startswith("p_left_"))
+async def drove_away(call: CallbackQuery):
+    """«Уехал» — и раньше срока, и после «заберите машину»."""
+    raw = call.data.split("_")[-1]
+    r = await rent(int(raw))
+    if not r or r["renter_id"] != call.from_user.id or r.get("left_at") \
+            or r["status"] not in (ACTIVE, DONE):
+        await call.answer("Уже отмечено")
         return
-    await _run(f"UPDATE {S}.park_rents SET status='done', ends_at=$2 WHERE id=$1",
-               r["id"], utcnow())
-    await call.answer("Спасибо! Место снова свободно")
-    await call.message.edit_text("🏁 Вы уехали — место снова в списке свободных.")
+    now = utcnow()
+    if r["status"] == ACTIVE:
+        await _run(f"UPDATE {S}.park_rents SET status='done', ends_at=$2, left_at=$2 "
+                   f"WHERE id=$1", r["id"], now)
+    else:
+        await _run(f"UPDATE {S}.park_rents SET left_at=$2 WHERE id=$1", r["id"], now)
+    await call.answer("Спасибо!")
     try:
-        await BOT["bot"].send_message(r["owner_id"],
-                                      "🏁 Арендатор уехал раньше — место снова свободно.")
+        await call.message.edit_text("🏁 Отметила: вы уехали. Спасибо!")
     except Exception:
         pass
+    sp = await spot(r["spot_id"])
+    try:
+        await BOT["bot"].send_message(r["owner_id"],
+                                      f"🏁 Сосед уехал с места {spot_line(sp)}.")
+    except Exception:
+        pass
+
+
+def kick_kb(rent_id: int) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(
+        text="🚗 Попросить забрать машину", callback_data=f"p_kick_{rent_id}")]])
+
+
+def left_kb(rent_id: int) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(
+        text="🏁 Я уехал", callback_data=f"p_left_{rent_id}")]])
+
+
+def may_kick(r: dict, owner_id: int, now: datetime):
+    """(можно ли, что сказать) — «заберите машину» от владельца.
+
+    Только после конца оплаченного времени: до него машина стоит по
+    праву. Не чаще раза в десять минут — это просьба, а не сирена. И не
+    дольше двух суток после конца: дальше это разговор, а не кнопка.
+    """
+    if not r or r["owner_id"] != owner_id:
+        return False, ""
+    if r.get("left_at"):
+        return False, "Сосед уже отметил, что уехал"
+    if r["status"] != DONE or not r.get("ends_at") or r["ends_at"] > now:
+        return False, "Оплаченное время ещё не кончилось"
+    if now - r["ends_at"] > timedelta(hours=KICK_WINDOW_HOURS):
+        return False, "Аренда кончилась давно — напишите соседу напрямую"
+    if r.get("kicked_at") and now - r["kicked_at"] < timedelta(minutes=KICK_EVERY):
+        return False, f"Уже напомнила — следующий раз через {KICK_EVERY} минут"
+    return True, ""
+
+
+@router.callback_query(F.data.startswith("p_kick_"))
+async def kick(call: CallbackQuery):
+    """Лично арендатору — не в чат: это дело двоих."""
+    r = await rent(int(call.data[len("p_kick_"):]))
+    now = utcnow()
+    ok, why = may_kick(r, call.from_user.id, now)
+    if not ok:
+        await call.answer(why, show_alert=bool(why))
+        return
+    await _run(f"UPDATE {S}.park_rents SET kicked_at=$2 WHERE id=$1", r["id"], now)
+    sp = await spot(r["spot_id"])
+    owner = await person(r["owner_id"])
+    ended = await to_local(r["ends_at"])
+    try:
+        await BOT["bot"].send_message(
+            r["renter_id"],
+            f"🚗 <b>Владелец просит забрать машину</b> с места {spot_line(sp)}.\n\n"
+            f"Оплаченное время кончилось в {ended:%H:%M}.\n"
+            f"Владелец: {contact_line(owner)}",
+            reply_markup=left_kb(r["id"]))
+        await call.answer("Написала соседу лично")
+    except Exception:
+        await call.answer("Сосед не получил сообщение — позвоните ему: номер "
+                          "в подтверждении аренды.", show_alert=True)
 
 
 @router.callback_query(F.data == "p_rents")
 async def my_rents(call: CallbackQuery):
     await call.answer()
     rows = await _all(f"""SELECT * FROM {S}.park_rents
-                          WHERE (renter_id=$1 OR owner_id=$1) AND status IN ('wait','active')
-                          ORDER BY id""", call.from_user.id)
+                          WHERE (renter_id=$1 OR owner_id=$1)
+                            AND status IN ('wait','booked','active')
+                          ORDER BY starts_at NULLS LAST, id""", call.from_user.id)
     if not rows:
-        await call.message.answer("Сейчас аренд нет.",
-                                  reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-                                      InlineKeyboardButton(text="⇦", callback_data="p_home")]]))
+        await call.message.answer("Сейчас аренд и броней нет.",
+                                  reply_markup=InlineKeyboardMarkup(
+                                      inline_keyboard=[_back("p_home")]))
         return
     for r in rows:
         sp = await spot(r["spot_id"])
+        when = window_label(await to_local(r["starts_at"]), r["hours"]) \
+            if r.get("starts_at") else ""
+        mine = r["renter_id"] == call.from_user.id
+        other_side = await person(r["owner_id"] if mine else r["renter_id"])
         if r["status"] == WAIT:
-            await call.message.answer(f"📨 Заявка на {spot_line(sp)} ждёт ответа владельца.")
-        elif r["renter_id"] == call.from_user.id:
+            await call.message.answer(f"📨 Заявка на {spot_line(sp)}, {when} — "
+                                      f"ждёт ответа владельца.")
+        elif r["status"] == BOOKED:
+            await call.message.answer(
+                f"📅 {'Вы сняли' if mine else 'Вы сдали'} {spot_line(sp)}: {when}.\n"
+                f"{'Владелец' if mine else 'Арендатор'}: {contact_line(other_side)}")
+        elif mine:
             await call.message.answer(await counter_text(r, sp), reply_markup=counter_kb(r["id"]))
         else:
-            renter = await person(r["renter_id"])
             ends = await to_local(r["ends_at"])
             await call.message.answer(f"🅿️ {spot_line(sp)} сдано до {ends:%H:%M}.\n"
-                                      f"Арендатор: {contact_line(renter)}")
+                                      f"Арендатор: {contact_line(other_side)}")
 
 
 # =====================================================================
@@ -1200,7 +1464,6 @@ async def save_spot(message: Message, state: FSMContext):
         message.from_user.id, data["place"], data["floor"], data["landmark"],
         data["days"], data["hour_from"], data["hour_to"],
         data["free_hours"], data["price"], house_id)
-    await announce(message.from_user, data, house_id)
     sp = {"place": data["place"], "floor": data["floor"], "landmark": data["landmark"],
           "free_hours": data["free_hours"], "price": data["price"]}
     pct = await percent()
@@ -1216,35 +1479,7 @@ async def save_spot(message: Message, state: FSMContext):
         f"✅ <b>Место {spot_line(sp)} сдаётся</b> — соседям из чата "
         f"«{html.escape(house)}».\n\n"
         f"{tariff_line(sp)}, {schedule_label(data['days'], data['hour_from'], data['hour_to'])}."
-        f"\n\nО новом месте я написала в домовой чат — чтобы соседи "
-        f"видели, кто сдаёт.{note}", reply_markup=home_kb())
-
-
-async def announce(user, data: dict, house_id: int):
-    """Новое место — в домовой чат, с именем владельца.
-
-    Это вторая защита после проверки членства: в большом чате
-    состоят и случайные люди. Сосед, которого никто не знает, виден
-    всем сразу, и администратор чата успеет его убрать.
-    """
-    name = html.escape(user.full_name or "Сосед")
-    if user.username:
-        name += f" (@{html.escape(user.username)})"
-    sp = {"place": data["place"], "floor": data["floor"],
-          "landmark": data["landmark"], "free_hours": data["free_hours"],
-          "price": data["price"]}
-    link = f"https://t.me/{BOT['username']}?start=go" if BOT["username"] else ""
-    try:
-        await BOT["bot"].send_message(
-            house_id,
-            f"🅿️ <b>{name}</b> сдаёт место {spot_line(sp)}\n"
-            f"{tariff_line(sp)}, "
-            f"{schedule_label(data['days'], data['hour_from'], data['hour_to'])}.\n\n"
-            f"<i>Не знаете этого соседа — напишите администратору чата.</i>",
-            reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-                InlineKeyboardButton(text="Открыть парковку", url=link)]]) if link else None)
-    except Exception as e:
-        logging.info(f"Парковка: объявление в чат {house_id} не ушло: {e}")
+        f"{note}", reply_markup=home_kb())
 
 
 # =====================================================================
@@ -1291,8 +1526,11 @@ async def delete_spot(call: CallbackQuery):
     if not sp or sp["owner_id"] != call.from_user.id:
         await call.answer()
         return
-    if sp["id"] in await busy_spots():
-        await call.answer("Сейчас место арендовано — удалить можно после.", show_alert=True)
+    ahead = await _one(f"""SELECT 1 FROM {S}.park_rents WHERE spot_id=$1
+                           AND status IN ('wait','booked','active')""", sp["id"])
+    if ahead:
+        await call.answer("На место есть заявка или бронь — удалить можно после неё. "
+                          "Чтобы не брали новые, нажмите «Пауза».", show_alert=True)
         return
     await _run(f"DELETE FROM {S}.park_spots WHERE id=$1", sp["id"])
     await call.answer("Удалено")
@@ -1450,6 +1688,19 @@ async def tick(bot: Bot, update_counters: bool):
             except Exception:
                 pass
 
+    # Бронь дождалась своего часа
+    for r in await _all(f"""UPDATE {S}.park_rents SET status='active'
+                            WHERE status='booked' AND starts_at <= $1
+                            RETURNING *""", now):
+        sp = await spot(r["spot_id"])
+        try:
+            await bot.send_message(r["owner_id"],
+                                   f"🚗 Началась аренда вашего места {spot_line(sp)} "
+                                   f"по брони — до {(await to_local(r['ends_at'])):%H:%M}.")
+        except Exception:
+            pass
+        await begin(r)
+
     # Скоро конец
     for r in await _all(f"""UPDATE {S}.park_rents SET warned=TRUE
                             WHERE status='active' AND NOT warned AND ends_at < $1
@@ -1466,11 +1717,17 @@ async def tick(bot: Bot, update_counters: bool):
                             WHERE status='active' AND ends_at <= $1
                             RETURNING *""", now):
         sp = await spot(r["spot_id"])
-        for who, text in ((r["renter_id"], "🏁 Оплаченное время вышло. Спасибо!"),
-                          (r["owner_id"], f"🏁 Аренда места {spot_line(sp)} "
-                                          f"закончилась — оно снова в списке.")):
+        # Каждому — своё и лично: арендатору «освободите», владельцу —
+        # кнопка на случай, если машина осталась стоять.
+        for who, text, kb in (
+                (r["renter_id"], f"🏁 Оплаченное время на месте {spot_line(sp)} "
+                                 f"вышло. Освободите место, пожалуйста, и "
+                                 f"отметьте, что уехали.", left_kb(r["id"])),
+                (r["owner_id"], f"🏁 Аренда вашего места {spot_line(sp)} "
+                                f"закончилась. Если машина ещё стоит — "
+                                f"кнопка ниже напишет соседу лично.", kick_kb(r["id"]))):
             try:
-                await bot.send_message(who, text)
+                await bot.send_message(who, text, reply_markup=kb)
             except Exception:
                 pass
         if r.get("counter_msg"):
