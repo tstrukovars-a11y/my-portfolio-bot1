@@ -28,9 +28,11 @@
 # правки, — поэтому время обновляется при каждом ходе и ещё на минуте,
 # 30 и 10 секундах до конца у того, кто думает.
 #
-# БОТ-СОПЕРНИК — в личке можно сыграть с ботом (checkers_ai.py) трёх
-# уровней. Человек за белыми и ходит первым; бот отвечает сразу после
-# его хода, в том же нажатии. Часов в такой партии нет, как и в личке.
+# СОПЕРНИК-ИИ — в личке можно сыграть с ИИ (checkers_ai.py). Он один и
+# всегда играет на победу: уровней и нарочных ошибок нет. Человек за
+# белыми и ходит первым; ИИ разбирает позицию и отвечает сразу, в том же
+# нажатии, а под доской пишет свой ход и как оценивает позицию. Часов в
+# такой партии нет, как и в личке.
 #
 # Поле — строка из 64 знаков, сверху вниз, слева направо. Белые внизу:
 # так их видят оба игрока, перевернуть доску в общем сообщении нельзя.
@@ -319,7 +321,7 @@ def keyboard(g: dict = None, inline: bool = False) -> InlineKeyboardMarkup:
     if g.get("finished"):
         if not inline and g.get("ai"):
             rows.append([InlineKeyboardButton(
-                text="🔁 Ещё раз с ботом", callback_data=f"ck_newai_{g['ai']}")])
+                text="🔁 Реванш с ИИ", callback_data="ck_newai")])
         if not inline:
             rows.append([InlineKeyboardButton(text="🔁 Ещё партию",
                                               callback_data="ck_new")])
@@ -327,9 +329,8 @@ def keyboard(g: dict = None, inline: bool = False) -> InlineKeyboardMarkup:
             rows.append(xo.invite_row())
     elif (not inline and (g.get("chat_id") or 0) > 0 and not g.get("ai")
           and board == start_board()):
-        rows.append([InlineKeyboardButton(
-            text=f"🤖 {'Лёгкий' if lvl == 1 else 'Средний' if lvl == 2 else 'Сильный'}",
-            callback_data=f"ck_ai_{g['id']}_{lvl}") for lvl in (1, 2, 3)])
+        rows.append([InlineKeyboardButton(text="🤖 Играть с ИИ",
+                                          callback_data=f"ck_ai_{g['id']}")])
     if not g.get("finished") and (g.get("w_id") or g.get("b_id") or board != start_board()):
         rows.append([InlineKeyboardButton(
             text="🏳 Сдаться",
@@ -362,12 +363,12 @@ def caption(g: dict = None, now: datetime = None) -> str:
             lines.append(f"🏆 Выиграл {FACE[result]} {html.escape(name)}{how}")
     elif not g.get("w_id") and board == start_board():
         lines.append("Белые ходят первыми. Нажмите белую шашку — станете белыми."
-                     + ("\nИли сыграйте с ботом — кнопки под доской."
+                     + ("\nИли сыграйте с ИИ — кнопка под доской."
                         if (g.get("chat_id") or 0) > 0 else ""))
     elif g.get("chain"):
         lines.append("Бой не окончен — бейте дальше той же шашкой.")
     elif g.get("ai") and g["turn"] == BLACK:
-        lines.append("🤖 Бот думает…")
+        lines.append("🤖 ИИ разбирает позицию…")
     else:
         side = g["turn"]
         seat = g.get(f"{side}_id")
@@ -376,6 +377,9 @@ def caption(g: dict = None, now: datetime = None) -> str:
                         else " — второй игрок, нажмите чёрную шашку"))
         if must_capture(board, side):
             lines.append("Есть взятие — бить обязательно.")
+    note = NOTES.get(g.get("id")) if g.get("ai") else None
+    if note:
+        lines += ["", note]
     clock = clock_line(g, now)
     if clock:
         lines += ["", clock]
@@ -393,7 +397,7 @@ def may_press(g: dict, user_id: int, private: bool):
     if g.get("finished"):
         return False, "Партия уже закончена"
     if g.get("ai") and g["turn"] == BLACK:
-        return False, "Сейчас думает бот"
+        return False, "Сейчас думает ИИ"
     if private:
         return True, ""
     side = g["turn"]
@@ -686,7 +690,7 @@ async def resume(bot: Bot):
 
 PRIVATE_TAIL = ("\n\n<i>Здесь вы ходите за обоих. Чтобы сыграть с живым "
                 "соперником — кнопка ниже или /шашки в группе.</i>")
-AI_TAIL = "\n\n<i>Вы — белые и ходите первыми, бот — чёрные.</i>"
+AI_TAIL = "\n\n<i>Вы — белые и ходите первыми, ИИ — чёрные.</i>"
 
 
 def tail(g: dict, private: bool) -> str:
@@ -695,10 +699,8 @@ def tail(g: dict, private: bool) -> str:
     return AI_TAIL if g.get("ai") else PRIVATE_TAIL
 
 
-def seat_bot(g: dict, user, level: int):
-    import checkers_ai
-    g.update(ai=level, w_id=user.id, w_name=_name(user),
-             b_id=None, b_name=f"🤖 Бот · {checkers_ai.LEVELS[level]}")
+def seat_bot(g: dict, user):
+    g.update(ai=1, w_id=user.id, w_name=_name(user), b_id=None, b_name="🤖 ИИ")
 
 
 async def _open(target, chat_id: int, private: bool, user=None, level: int = 0):
@@ -707,7 +709,7 @@ async def _open(target, chat_id: int, private: bool, user=None, level: int = 0):
         await target.answer("Доска не создалась — база не отвечает.")
         return
     if level and private and user:
-        seat_bot(g, user, level)
+        seat_bot(g, user)
     markup = keyboard(g)
     if private and not g.get("ai"):
         import xo
@@ -737,23 +739,23 @@ async def again(call: CallbackQuery):
                 call.message.chat.type == "private")
 
 
-@router.callback_query(F.data.regexp(r"^ck_newai_[123]$"))
+@router.callback_query(F.data.regexp(r"^ck_newai(_[123])?$"))
 async def again_with_bot(call: CallbackQuery):
-    await call.answer("Новая партия с ботом")
+    await call.answer("Реванш")
     await _open(call.message, call.message.chat.id, call.message.chat.type == "private",
-                user=call.from_user, level=int(call.data[-1]))
+                user=call.from_user, level=1)
 
 
-@router.callback_query(F.data.regexp(r"^ck_ai_\d+_[123]$"))
+@router.callback_query(F.data.regexp(r"^ck_ai_\d+(_[123])?$"))
 async def play_bot(call: CallbackQuery):
-    """Пустая доска в личке → партия с ботом выбранного уровня."""
-    _, _, raw_id, level = call.data.split("_")
+    """Пустая доска в личке → партия с ИИ."""
+    raw_id = call.data.split("_")[2]
     g = await load(game_id=int(raw_id))
     if not g or call.message.chat.type != "private" or g.get("ai") \
             or g.get("finished") or g["board"] != start_board():
         await call.answer("Партия уже идёт — начните новую: /шашки", show_alert=True)
         return
-    seat_bot(g, call.from_user, int(level))
+    seat_bot(g, call.from_user)
     g["msg_id"] = call.message.message_id
     if not await save(g):
         await call.answer("Не сохранилось, нажмите ещё раз", show_alert=True)
@@ -765,7 +767,8 @@ async def play_bot(call: CallbackQuery):
         logging.info(f"Шашки: доска не перерисовалась: {e}")
 
 
-THINKING = set()        # партии, где бот сейчас считает ход
+THINKING = set()        # партии, где ИИ сейчас считает ход
+NOTES = {}              # id партии → строка о последнем ходе ИИ (в памяти)
 BOT_PAUSE = 0.7         # чтобы ответ не появлялся раньше, чем глаз увидит свой ход
 
 
@@ -777,8 +780,8 @@ async def bot_reply(bot: Bot, g: dict):
     try:
         import checkers_ai
         started = asyncio.get_running_loop().time()
-        path = await asyncio.to_thread(checkers_ai.choose, g["board"], BLACK,
-                                       int(g.get("ai") or 2))
+        path, score, depth = await asyncio.to_thread(checkers_ai.analyse,
+                                                     g["board"], BLACK)
         left = BOT_PAUSE - (asyncio.get_running_loop().time() - started)
         if left > 0:
             await asyncio.sleep(left)
@@ -789,6 +792,10 @@ async def bot_reply(bot: Bot, g: dict):
         g = fresh
         for i, to, cap in path:
             _move(g, i, to, cap)
+        if path:
+            why = (f"{checkers_ai.verdict(score)}, глубина расчёта {depth}"
+                   if depth else "ход единственный")
+            NOTES[g["id"]] = f"🤖 Ход ИИ: <b>{checkers_ai.notation(path)}</b> · {why}"
         if not path:        # ходить нечем — такого быть не должно: _end_turn уже решил
             g.update(finished=True, result=WHITE)
         if await save(g):
