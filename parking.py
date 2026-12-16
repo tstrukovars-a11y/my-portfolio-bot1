@@ -344,7 +344,9 @@ def rule_label(rule: dict) -> str:
     week = schedule_label(rule.get("d"), rule.get("f", 0), rule.get("t", 24))
     if dates and week.startswith("каждый день, "):
         week = week[len("каждый день, "):]
-    return f"{dates}, {week}" if dates else week
+    # Без дат правило действует всегда — так и пишем, иначе «каждый день,
+    # круглосуточно» непонятно: с какого и по какое?
+    return f"{dates}, {week}" if dates else f"всегда, {week} (без конечной даты)"
 
 
 def rules_label(rules: list) -> str:
@@ -515,6 +517,12 @@ async def percent() -> int:
         return max(0, min(50, int(await database.get_setting(FEE_KEY) or FEE_DEFAULT)))
     except ValueError:
         return FEE_DEFAULT
+
+
+async def percent_for(owner_id: int) -> int:
+    """Комиссия с места этого владельца. С мест владелицы сервиса — ноль:
+    брать с себя процент и пополнять себе же баланс бессмысленно."""
+    return 0 if config.is_admin(owner_id) else await percent()
 
 
 async def person(user_id: int):
@@ -716,7 +724,6 @@ async def search(viewer: int, house_ids, start: datetime, hours: int,
     Только в домах смотрящего и только у тех владельцев, кто всё ещё
     в чате дома: ушёл из чата — место пропало.
     """
-    pct = await percent()
     spots = [sp for sp in await _all(f"SELECT * FROM {S}.park_spots WHERE active ORDER BY id")
              if (sp["owner_id"] != viewer or sp.get("house_id") == TEST_HOUSE)
              and sp.get("house_id") in house_ids]
@@ -726,7 +733,7 @@ async def search(viewer: int, house_ids, start: datetime, hours: int,
         if not await is_member(sp["house_id"], sp["owner_id"]):
             continue
         got = offer(sp, start, hours, taken.get(sp["id"], []),
-                    await balance(sp["owner_id"]), pct)
+                    await balance(sp["owner_id"]), await percent_for(sp["owner_id"]))
         if got and under_cap(got[0], hours, cap):
             out.append((sp, *got))
     out.sort(key=lambda x: (x[1], x[0]["id"]))
@@ -739,7 +746,7 @@ async def own_notes(viewer: int, house_ids, start: datetime, hours: int) -> list
     Себе своё место не сдашь, но владельцу нужно видеть, что оно в
     поиске есть, — иначе «мест нет» читается как «место не сохранилось».
     """
-    pct = await percent()
+    pct = await percent_for(viewer)
     spots = [sp for sp in await _all(f"SELECT * FROM {S}.park_spots WHERE active ORDER BY id")
              if sp["owner_id"] == viewer and sp.get("house_id") in house_ids
              and sp.get("house_id") != TEST_HOUSE]
@@ -1185,7 +1192,8 @@ async def spot_card(call: CallbackQuery):
     got = None
     if start:
         taken = (await taken_of({sp["id"]})).get(sp["id"], [])
-        got = offer(sp, start, hours, taken, await balance(sp["owner_id"]), await percent())
+        got = offer(sp, start, hours, taken, await balance(sp["owner_id"]),
+                    await percent_for(sp["owner_id"]))
     if not got:
         await call.message.answer("Это место на это время уже недоступно.",
                                   reply_markup=InlineKeyboardMarkup(
@@ -1258,7 +1266,7 @@ async def request(target, user, spot_id: int, code: str, h: str, hours: int):
     start = await window_start(code, h)
     taken = (await taken_of({sp["id"]})).get(sp["id"], []) if start else []
     got = offer(sp, start, hours, taken, await balance(sp["owner_id"]),
-                await percent()) if start else None
+                await percent_for(sp["owner_id"])) if start else None
     if not got:
         await target.answer("Это время уже недоступно. Найдите место заново.")
         return
@@ -1469,7 +1477,7 @@ async def extend(call: CallbackQuery):
     # бесплатный час уже использован в начале.
     amount = price_for(r["hours"] + 1, sp["free_hours"], sp["price"], sp.get("day_price")) - \
         price_for(r["hours"], sp["free_hours"], sp["price"], sp.get("day_price"))
-    fee = fee_for(amount, await percent())
+    fee = fee_for(amount, await percent_for(r["owner_id"]))
     if fee > await balance(r["owner_id"]):
         await call.answer("Владелец сейчас не может продлить. Спросите его напрямую.",
                           show_alert=True)
@@ -1670,10 +1678,10 @@ class NewSpot(StatesGroup):
 
 
 SCHEDULE_KB = InlineKeyboardMarkup(inline_keyboard=[
-    [InlineKeyboardButton(text="Круглосуточно, каждый день", callback_data="p_sch_1234567_0_24")],
-    [InlineKeyboardButton(text="Будни 9:00–19:00", callback_data="p_sch_12345_9_19")],
-    [InlineKeyboardButton(text="Каждую ночь 20:00–8:00", callback_data="p_sch_1234567_20_8")],
-    [InlineKeyboardButton(text="Выходные целиком", callback_data="p_sch_67_0_24")]])
+    [InlineKeyboardButton(text="Всегда: каждый день, круглые сутки", callback_data="p_sch_1234567_0_24")],
+    [InlineKeyboardButton(text="Всегда: будни 9:00–19:00", callback_data="p_sch_12345_9_19")],
+    [InlineKeyboardButton(text="Всегда: каждую ночь 20:00–8:00", callback_data="p_sch_1234567_20_8")],
+    [InlineKeyboardButton(text="Всегда: выходные целиком", callback_data="p_sch_67_0_24")]])
 
 
 @router.callback_query(F.data == "p_new")
@@ -1710,8 +1718,9 @@ async def new_landmark(message: Message, state: FSMContext):
 
 
 SCHEDULE_ASK = (
-    "4. Когда место можно занимать? Выберите кнопку или напишите своё, "
-    "можно с датами:\n\n"
+    "4. Когда место можно занимать?\n\n"
+    "Кнопки «Всегда» — без конечной даты, пока не поставите на паузу. "
+    "Или напишите своё, с датами:\n\n"
     "• «с 29 декабря по 7 января»\n"
     "• «1 января с 12 до 17»\n"
     "• «декабрь будни с 9 до 18»\n"
@@ -1849,7 +1858,7 @@ async def save_spot(message: Message, state: FSMContext):
     sp = {"place": data["place"], "floor": data["floor"], "landmark": data["landmark"],
           "free_hours": data["free_hours"], "price": data["price"],
           "day_price": data.get("day_price") or 0}
-    pct = await percent()
+    pct = await percent_for(message.from_user.id)
     note = ""
     if (data["price"] or data.get("day_price")) and pct:
         need = fee_for(price_for(data["free_hours"] + 1, data["free_hours"],
@@ -2011,6 +2020,18 @@ async def wallet(call: CallbackQuery):
     await call.answer()
     pct = await percent()
     hint = await database.get_setting(PAY_KEY) or ""
+    if config.is_admin(call.from_user.id):
+        await call.message.answer(
+            f"💰 <b>Вы владелица сервиса</b>\n\n"
+            f"С ваших мест комиссия не берётся — пополнять ничего не нужно.\n\n"
+            f"С остальных владельцев — {pct}% с каждой платной аренды. Они "
+            f"пополняют баланс переводом вам, вы подтверждаете кнопкой.\n\n"
+            f"<b>Куда им переводить:</b> {html.escape(hint) if hint else '❗ не задано'}",
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+                [InlineKeyboardButton(text="✏️ Реквизиты для пополнения",
+                                      callback_data="p_payset")],
+                [InlineKeyboardButton(text="⇦", callback_data="p_home")]]))
+        return
     text = (f"💰 <b>Баланс владельца: {rub(await balance(call.from_user.id))}</b>\n\n"
             f"Сервис берёт {pct}% с каждой подтверждённой платной аренды — "
             f"списывается с этого баланса. Бесплатные аренды без комиссии.")
@@ -2019,9 +2040,37 @@ async def wallet(call: CallbackQuery):
         text += f"\n\n<b>Как пополнить:</b>\n{html.escape(hint)}"
         rows.append([InlineKeyboardButton(text="📨 Я перевёл", callback_data="p_top")])
     else:
-        text += "\n\nПополнение пока не настроено — напишите администратору."
+        text += ("\n\nПополнение ещё не открыто: владелица сервиса пока не "
+                 "указала реквизиты. Как только укажет, здесь появится кнопка.")
     rows.append([InlineKeyboardButton(text="⇦", callback_data="p_home")])
     await call.message.answer(text, reply_markup=InlineKeyboardMarkup(inline_keyboard=rows))
+
+
+class PaySet(StatesGroup):
+    hint = State()
+
+
+@router.callback_query(F.data == "p_payset")
+async def payset_ask(call: CallbackQuery, state: FSMContext):
+    if not config.is_admin(call.from_user.id):
+        await call.answer()
+        return
+    await call.answer()
+    await state.set_state(PaySet.hint)
+    await call.message.answer(
+        "Напишите, куда владельцам мест переводить пополнение — одной строкой. "
+        "Например: «СБП +7 999 123-45-67, Т-банк, Татьяна».\n\n"
+        "<i>Это увидят только владельцы мест в «Балансе».</i>")
+
+
+@router.message(PaySet.hint, F.text.regexp(r"^[^/]"))
+async def payset_save(message: Message, state: FSMContext):
+    if not config.is_admin(message.from_user.id):
+        return
+    await state.clear()
+    await database.set_setting(PAY_KEY, message.text.strip()[:400])
+    await message.answer("✅ Реквизиты сохранены. Владельцы мест увидят их в «Балансе».",
+                         reply_markup=home_kb())
 
 
 @router.callback_query(F.data == "p_top")

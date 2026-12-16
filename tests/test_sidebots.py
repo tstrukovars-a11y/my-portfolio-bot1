@@ -583,3 +583,25 @@ def test_править_график_и_цену_может_только_вла�
     assert "_own_spot" in inspect.getsource(parking.edit_schedule)
     assert "_own_spot" in inspect.getsource(parking.edit_price)
     assert 'sp["owner_id"] != call.from_user.id' in inspect.getsource(parking._own_spot)
+
+
+def test_с_мест_владелицы_сервиса_комиссии_нет(monkeypatch):
+    monkeypatch.setattr(parking.config, "is_admin", lambda uid: uid == 1)
+
+    async def ten():
+        return 10
+
+    monkeypatch.setattr(parking, "percent", ten)
+    assert asyncio.run(parking.percent_for(1)) == 0
+    assert asyncio.run(parking.percent_for(2)) == 10
+
+
+def test_правило_без_дат_названо_всегда():
+    assert parking.rule_label({"d": "1234567", "f": 0, "t": 24}) == \
+        "всегда, каждый день, круглосуточно (без конечной даты)"
+
+
+def test_реквизиты_задаёт_только_владелица():
+    import inspect
+    assert "config.is_admin" in inspect.getsource(parking.payset_ask)
+    assert "config.is_admin" in inspect.getsource(parking.payset_save)
