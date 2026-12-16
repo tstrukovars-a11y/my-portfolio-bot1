@@ -25,11 +25,16 @@ def test_комиссия_вверх_до_рубля_и_без_неё_на_бе�
 
 
 @pytest.mark.parametrize("text, expected", [
-    ("1 час бесплатно, дальше 1000", (1, 1000)),
-    ("первый час бесплатно, далее 1 000", (1, 1000)),
-    ("2 часа бесплатно потом 500", (2, 500)),
-    ("300", (0, 300)),
-    ("бесплатно", (0, 0)),
+    ("1 час бесплатно, дальше 1000", (1, 1000, 0)),
+    ("первый час бесплатно, далее 1 000", (1, 1000, 0)),
+    ("2 часа бесплатно потом 500", (2, 500, 0)),
+    ("300", (0, 300, 0)),
+    ("бесплатно", (0, 0, 0)),
+    ("300 в час", (0, 300, 0)),
+    ("2000 в сутки", (0, 0, 2000)),
+    ("2 000 руб/сутки", (0, 0, 2000)),
+    ("300 в час, 2000 в сутки", (0, 300, 2000)),
+    ("сто рублей", None),
 ])
 def test_цена_понимается_словами(text, expected):
     assert parking.parse_tariff(text) == expected
@@ -37,19 +42,44 @@ def test_цена_понимается_словами(text, expected):
 
 # --- парковка: график --------------------------------------------------
 
+from datetime import date as _date
+
+TODAY = _date(2026, 12, 16)
+
+
 @pytest.mark.parametrize("text, expected", [
-    ("пн-пт 9-19", ("12345", 9, 19)),
-    ("будни 08:00–20:00", ("12345", 8, 20)),
-    ("выходные круглосуточно", ("67", 0, 24)),
-    ("каждый день 22-7", ("1234567", 22, 7)),
-    ("пт-пн 10-22", ("5671", 10, 22)),
+    ("пн-пт 9-19", {"d": "12345", "f": 9, "t": 19}),
+    ("будни 08:00–20:00", {"d": "12345", "f": 8, "t": 20}),
+    ("выходные круглосуточно", {"d": "67", "f": 0, "t": 24}),
+    ("каждый день 22-7", {"d": "1234567", "f": 22, "t": 7}),
+    ("пт-пн 10-22", {"d": "5671", "f": 10, "t": 22}),
+    ("с 29 декабря по 7 января",
+     {"d": "1234567", "f": 0, "t": 24, "a": "2026-12-29", "b": "2027-01-07"}),
+    ("29.12-7.01",
+     {"d": "1234567", "f": 0, "t": 24, "a": "2026-12-29", "b": "2027-01-07"}),
+    ("1 января с 12 до 17",
+     {"d": "1234567", "f": 12, "t": 17, "a": "2027-01-01", "b": "2027-01-01"}),
+    ("декабрь будни с 9 до 18",
+     {"d": "12345", "f": 9, "t": 18, "a": "2026-12-01", "b": "2026-12-31"}),
+    ("декабрь выходные",
+     {"d": "67", "f": 0, "t": 24, "a": "2026-12-01", "b": "2026-12-31"}),
 ])
 def test_график_понимается_словами(text, expected):
-    assert parking.parse_schedule(text) == expected
+    assert parking.parse_schedule(text, TODAY) == [expected]
+
+
+def test_несколько_периодов_через_точку_с_запятой():
+    rules = parking.parse_schedule("декабрь будни 9-18; с 29 декабря по 7 января", TODAY)
+    assert parking.rules_label(rules) == \
+        "декабрь, будни, 09:00–18:00; 29.12–07.01, круглосуточно"
+
+
+def test_прошедшая_дата_значит_следующий_год():
+    assert parking.parse_schedule("1 декабря с 10 до 12", TODAY)[0]["a"] == "2027-12-01"
 
 
 def test_непонятный_график_не_превращается_в_круглосуточный():
-    assert parking.parse_schedule("когда как") is None
+    assert parking.parse_schedule("когда как", TODAY) is None
 
 
 MON_23 = datetime(2026, 12, 14, 23, 0)      # понедельник
@@ -58,15 +88,43 @@ TUE_12 = datetime(2026, 12, 15, 12, 0)
 SAT_10 = datetime(2026, 12, 19, 10, 0)
 
 
+from datetime import timedelta as _h
+
+
 def test_ночной_график_переходит_через_полночь():
-    assert parking.minutes_left("1234567", 20, 8, MON_23) == 9 * 60
-    assert parking.minutes_left("1234567", 20, 8, TUE_07) == 60
-    assert parking.minutes_left("1234567", 20, 8, TUE_12) == 0
+    night = [{"d": "1234567", "f": 20, "t": 8}]
+    assert parking.covered(night, MON_23, MON_23 + _h(hours=9))
+    assert not parking.covered(night, MON_23, MON_23 + _h(hours=10))
+    assert parking.covered(night, TUE_07, TUE_07 + _h(hours=1))
+    assert not parking.covered(night, TUE_12, TUE_12 + _h(hours=1))
 
 
 def test_в_выходные_будничное_место_закрыто():
-    assert parking.minutes_left("12345", 9, 19, SAT_10) == 0
-    assert parking.minutes_left("12345", 9, 19, TUE_12) == 7 * 60
+    week = [{"d": "12345", "f": 9, "t": 19}]
+    assert not parking.covered(week, SAT_10, SAT_10 + _h(hours=1))
+    assert parking.covered(week, TUE_12, TUE_12 + _h(hours=7))
+
+
+def test_даты_ограничивают_график():
+    rules = parking.parse_schedule("1 января с 12 до 17", TODAY)
+    jan1 = datetime(2027, 1, 1, 12)
+    assert parking.covered(rules, jan1, jan1 + _h(hours=5))
+    assert not parking.covered(rules, jan1, jan1 + _h(hours=6))
+    assert not parking.covered(rules, jan1 + _h(days=1), jan1 + _h(days=1, hours=1))
+
+
+def test_новогодняя_ночь_через_полночь_и_через_год():
+    rules = parking.parse_schedule("31 декабря с 20 до 2", TODAY)
+    eve = datetime(2026, 12, 31, 20)
+    assert parking.covered(rules, eve, eve + _h(hours=6))
+
+
+def test_сутки_дешевле_часов_и_начатые_сутки():
+    assert [parking.price_for(h, 0, 300, 2000) for h in (1, 6, 7, 24, 25, 48)] == \
+        [300, 1800, 2000, 2000, 2300, 4000]
+    assert [parking.price_for(h, 0, 0, 2000) for h in (1, 24, 25, 168)] == \
+        [2000, 2000, 4000, 14000]
+    assert parking.price_for(1, 1, 0, 2000) == 0
 
 
 # --- парковка: окно, брони, баланс ----------------------------------
@@ -103,11 +161,11 @@ def test_бронь_наперёд_на_другой_день():
     assert parking.offer(DAY, thursday_10, 3, [], 10_000, 10) == (2000, 200)
 
 
-@pytest.mark.parametrize("cap, price, ok", [
-    (0, 1000, True), (1, 0, True), (1, 300, False),
-    (300, 300, True), (300, 301, False), (1000, 500, True)])
-def test_фильтр_по_цене_за_час(cap, price, ok):
-    assert parking.under_cap({"price": price}, cap) is ok
+@pytest.mark.parametrize("cap, amount, hours, ok", [
+    (0, 3000, 3, True), (1, 0, 3, True), (1, 300, 3, False),
+    (300, 900, 3, True), (300, 901, 3, False), (500, 2000, 24, True)])
+def test_фильтр_по_цене_за_час(cap, amount, hours, ok):
+    assert parking.under_cap(amount, hours, cap) is ok
 
 
 def test_окно_подписано_по_человечески():
@@ -472,3 +530,21 @@ def test_бота_добавили_кнопкой_и_это_просьба_по�
     import inspect
     assert '"house"' in inspect.getsource(parking.in_group)
     assert "startgroup=house" in inspect.getsource(parking.connect)
+
+
+def test_период_с_первого_по_последний_день_включительно():
+    first, last = _date(2026, 12, 31), _date(2027, 1, 2)
+    code, h, hours = parking.period_window(first, last, datetime(2026, 12, 16, 13, 5))
+    assert (code, h, hours) == ("20261231", "00", 72)
+    start = datetime(2026, 12, 31)
+    assert parking.window_label(start, hours) == "чт 31.12, 00:00–сб 02.01 24:00"
+
+
+def test_период_с_сегодня_начинается_с_этой_минуты():
+    now = datetime(2026, 12, 16, 13, 5)
+    assert parking.period_window(now.date(), _date(2026, 12, 17), now) == \
+        ("20261216", parking.NOW, 35)
+
+
+def test_кнопки_периода_влезают_в_телеграм():
+    assert len("p_qp2_20261231_20270102".encode()) <= 64

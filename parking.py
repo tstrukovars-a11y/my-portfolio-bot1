@@ -33,6 +33,7 @@
 # подтвердить, хуже, чем не показывать его.
 import asyncio
 import html
+import json
 import logging
 import math
 import re
@@ -69,8 +70,8 @@ TEST_CODE_KEY = "park_test_code"
 FEE_DEFAULT = 10
 HOLD_MINUTES = 20                  # сколько заявка ждёт ответа владельца
 WARN_MINUTES = 15                  # за сколько до конца напомнить
-HOUR_CHOICES = (1, 2, 3, 4, 6, 8, 12, 24)
-DAYS_AHEAD = 7                     # на сколько дней вперёд можно бронировать
+HOUR_CHOICES = (1, 2, 3, 4, 6, 8, 12, 24, 48, 72, 168)
+DAYS_AHEAD = 21                    # на сколько дней вперёд можно бронировать
 PRICE_CAPS = (0, 1, 300, 500, 1000)  # 0 — любая цена, 1 — только бесплатные
 KICK_EVERY = 10                    # не чаще раза в 10 минут «заберите машину»
 KICK_WINDOW_HOURS = 48             # сколько после конца аренды можно просить
@@ -93,10 +94,25 @@ def rub(n) -> str:
 # ЧИСТЫЕ ВЫЧИСЛЕНИЯ — без базы, проверяются тестами
 # =====================================================================
 
-def price_for(hours: int, free_hours: int, price: int) -> int:
-    """«Час бесплатно, дальше по 1000» — бесплатные часы вычитаются
-    из начала, остальные оплачиваются целиком."""
-    return max(0, int(hours) - int(free_hours or 0)) * int(price or 0)
+def price_for(hours: int, free_hours: int, price: int, day_price: int = 0) -> int:
+    """Сколько стоит окно в hours часов.
+
+    «Час бесплатно, дальше по 1000» — бесплатные часы вычитаются из
+    начала, остальные оплачиваются целиком. Есть цена за сутки — полные
+    сутки идут по ней, а хвост по часам, но не дороже ещё одних суток.
+    Только суточная цена — каждые начатые сутки.
+    """
+    hours, free = int(hours), int(free_hours or 0)
+    price, day_price = int(price or 0), int(day_price or 0)
+    if not day_price:
+        return max(0, hours - free) * price
+    if hours <= free:
+        return 0
+    days, rest = divmod(hours, 24)
+    if not price:
+        return (days + (1 if rest else 0)) * day_price
+    rest_cost = max(0, rest - (free if not days else 0)) * price
+    return days * day_price + min(rest_cost, day_price)
 
 
 def fee_for(amount: int, percent: int) -> int:
@@ -124,74 +140,215 @@ def schedule_label(days: str, hour_from: int, hour_to: int) -> str:
 DAY_WORDS = {"пн": 1, "вт": 2, "ср": 3, "чт": 4, "пт": 5, "сб": 6, "вс": 7}
 
 
-def parse_schedule(text: str):
-    """«пн-пт 9-19», «выходные 10:00–22:00», «каждый день 20-8».
+# График места — список правил. Правило: дни недели, часы и, если
+# задано, даты «с — по». {"d": "12345", "f": 9, "t": 18, "a": "2026-12-01",
+# "b": "2026-12-31"}. Ночное правило (t <= f) относится к дню, в который
+# началось: «пт 22-7» открыто с пятницы вечером до субботнего утра.
 
-    (дни, с какого часа, до какого) или None. Ночной график, где конец
-    раньше начала, — законный: место свободно с вечера до утра.
+MONTHS = ("январ", "феврал", "март", "апрел", "ма", "июн", "июл", "август",
+          "сентябр", "октябр", "ноябр", "декабр")
+MONTH_NAMES = ("январь", "февраль", "март", "апрель", "май", "июнь", "июль",
+               "август", "сентябрь", "октябрь", "ноябрь", "декабрь")
+_MONTH_RE = r"(январ\w*|феврал\w*|март\w*|апрел\w*|ма[йяе]\w*|июн\w*|июл\w*|август\w*|сентябр\w*|октябр\w*|ноябр\w*|декабр\w*)"
+
+
+def _month_no(word: str) -> int:
+    for n, stem in enumerate(MONTHS, start=1):
+        if word.startswith(stem):
+            return n
+    return 0
+
+
+def _date(day: int, month: int, today, year: int = None):
+    """День и месяц → дата: ближайшая, не раньше сегодняшнего дня."""
+    from datetime import date
+    try:
+        found = date(year or today.year, month, day)
+        if year is None and found < today:
+            found = date(today.year + 1, month, day)
+        return found
+    except ValueError:
+        return None
+
+
+def parse_rule(text: str, today):
+    """Одно правило из фразы — или None.
+
+    «с 29 декабря по 7 января», «1 января с 12 до 17», «декабрь будни
+    с 9 до 18», «декабрь выходные», «пн-пт 8-20», «каждый день 22-7».
     """
-    low = (text or "").lower().replace("—", "-").replace("–", "-")
-    days = ""
-    if "будн" in low:
-        days = "12345"
-    elif "выходн" in low:
-        days = "67"
-    elif "кажд" in low or "ежедн" in low or "все дни" in low:
-        days = "1234567"
+    import calendar
+    from datetime import timedelta as td
+    low = (text or "").lower().replace("—", "-").replace("–", "-").replace("ё", "е")
+    low = re.sub(r"\bс\s+(\d{1,2})(?::\d{2})?\s+до\w*\s+(\d{1,2})(?::\d{2})?", r"\1-\2", low)
+    low = re.sub(r"\bс\s+(\d{1,2}(?::\d{2})?)\s*-\s*", r"\1-", low)
+
+    # Даты: «29 декабря», «29.12», «29.12.2026»
+    token = re.compile(r"(\d{1,2})(?:\s*\.\s*(\d{1,2})(?:\s*\.\s*(\d{2,4}))?|\s+" + _MONTH_RE + r")")
+    dates = []
+    for m in token.finditer(low):
+        day = int(m.group(1))
+        month = int(m.group(2)) if m.group(2) else _month_no(m.group(4))
+        year = int(m.group(3)) if m.group(3) else None
+        if year and year < 100:
+            year += 2000
+        if month:
+            dates.append((day, month, year, m.span()))
+    rest = low
+    for *_, (a, b) in reversed(dates):
+        rest = rest[:a] + " " + rest[b:]
+    first = last = None
+    if dates:
+        d1, m1, y1, _ = dates[0]
+        first = _date(d1, m1, today, y1)
+        if len(dates) > 1:
+            d2, m2, y2, _ = dates[1]
+            last = _date(d2, m2, first or today, y2)
+            if last and first and last < first:
+                last = _date(d2, m2, first, (y2 or first.year) + 1)
+        else:
+            last = first
+        if not first or not last:
+            return None
     else:
-        span = re.search(r"\b(пн|вт|ср|чт|пт|сб|вс)\s*-\s*(пн|вт|ср|чт|пт|сб|вс)\b", low)
+        month = re.search(r"\b" + _MONTH_RE, rest)
+        if month:
+            n = _month_no(month.group(1))
+            year = today.year if n >= today.month else today.year + 1
+            from datetime import date
+            first = date(year, n, 1)
+            last = date(year, n, calendar.monthrange(year, n)[1])
+            rest = rest[:month.start()] + " " + rest[month.end():]
+
+    days = ""
+    if "будн" in rest:
+        days = "12345"
+    elif "выходн" in rest:
+        days = "67"
+    else:
+        span = re.search(r"\b(пн|вт|ср|чт|пт|сб|вс)\s*-\s*(пн|вт|ср|чт|пт|сб|вс)\b", rest)
         if span:
             a, b = DAY_WORDS[span.group(1)], DAY_WORDS[span.group(2)]
             days = "".join(str(d) for d in range(a, b + 1)) if a <= b else \
                 "".join(str(d) for d in list(range(a, 8)) + list(range(1, b + 1)))
+            rest = rest[:span.start()] + " " + rest[span.end():]
         else:
-            found = [DAY_WORDS[w] for w in re.findall(r"\b(пн|вт|ср|чт|пт|сб|вс)\b", low)]
+            found = [DAY_WORDS[w] for w in re.findall(r"\b(пн|вт|ср|чт|пт|сб|вс)\b", rest)]
             days = "".join(str(d) for d in sorted(set(found)))
-    if not days:
-        days = "1234567"
-
-    if "круглосуточ" in low:
-        return days, 0, 24
-    hours = re.search(r"(\d{1,2})(?::\d{2})?\s*-\s*(\d{1,2})(?::\d{2})?", low)
-    if not hours:
-        return None
-    a, b = int(hours.group(1)), int(hours.group(2))
-    if not (0 <= a <= 24 and 0 <= b <= 24) or a == b:
-        return None
-    return days, a, b
-
-
-def minutes_left(days: str, hour_from: int, hour_to: int, now: datetime) -> int:
-    """Сколько минут место ещё доступно, если начать сейчас. 0 — закрыто.
-
-    День смотрим по началу окна: ночной график «пн-пт 20-8» открывается
-    в пятницу вечером и законно длится до субботнего утра.
-    """
+    named_days = bool(days) or "кажд" in rest or "ежедн" in rest or "все дни" in rest
     days = days or "1234567"
-    if hour_from == 0 and hour_to == 24 or hour_from == hour_to:
-        if str(now.isoweekday()) not in days:
-            return 0
-        # Круглосуточно: до конца последнего подряд идущего дня.
-        end = now.replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1)
-        while str(end.isoweekday()) in days and end - now < timedelta(days=7):
-            end += timedelta(days=1)
-        return int((end - now).total_seconds() // 60)
 
-    today = now.replace(minute=0, second=0, microsecond=0)
-    candidates = []
-    for shift in (0, -1):
-        start_day = today.replace(hour=0) + timedelta(days=shift)
-        if str(start_day.isoweekday()) not in days:
+    hours = re.search(r"(\d{1,2})(?::\d{2})?\s*-\s*(\d{1,2})(?::\d{2})?", rest)
+    if hours:
+        f, t = int(hours.group(1)), int(hours.group(2))
+        if not (0 <= f <= 24 and 0 <= t <= 24) or f == t:
+            return None
+    elif "круглосуточ" in rest or first or named_days:
+        f, t = 0, 24
+    else:
+        return None
+    if f == 24:
+        f = 0
+    rule = {"d": days, "f": f, "t": t}
+    if first:
+        rule["a"], rule["b"] = first.isoformat(), last.isoformat()
+    return rule
+
+
+def parse_schedule(text: str, today=None):
+    """Весь график: правила через «;» или с новой строки. None — не понял."""
+    from datetime import date
+    today = today or date.today()
+    rules = []
+    for part in re.split(r"[;\n]+", text or ""):
+        if not part.strip():
             continue
-        start = start_day.replace(hour=hour_from)
-        end = start_day.replace(hour=0) + timedelta(hours=hour_to)
-        if hour_to <= hour_from:
-            end += timedelta(days=1)
-        candidates.append((start, end))
-    for start, end in candidates:
-        if start <= now < end:
-            return int((end - now).total_seconds() // 60)
-    return 0
+        rule = parse_rule(part, today)
+        if not rule:
+            return None
+        rules.append(rule)
+    return rules or None
+
+
+def spot_rules(sp: dict) -> list:
+    """Правила места. У старых мест — одно, из дней и часов."""
+    raw = sp.get("rules")
+    if raw:
+        try:
+            found = json.loads(raw) if isinstance(raw, str) else raw
+            if found:
+                return found
+        except (ValueError, TypeError):
+            pass
+    return [{"d": sp.get("days") or "1234567", "f": sp.get("hour_from") or 0,
+             "t": 24 if sp.get("hour_to") is None else sp["hour_to"]}]
+
+
+def rule_open(rule: dict, moment: datetime) -> bool:
+    from datetime import timedelta as td
+    f, t = int(rule.get("f", 0)), int(rule.get("t", 24))
+    hour = moment.hour
+    if f < t:
+        if not f <= hour < t:
+            return False
+        day = moment.date()
+    else:                                      # ночь: 22-7
+        if hour >= f:
+            day = moment.date()
+        elif hour < t:
+            day = moment.date() - td(days=1)
+        else:
+            return False
+    if str(day.isoweekday()) not in (rule.get("d") or "1234567"):
+        return False
+    if rule.get("a") and day.isoformat() < rule["a"]:
+        return False
+    if rule.get("b") and day.isoformat() > rule["b"]:
+        return False
+    return True
+
+
+def is_open(rules: list, moment: datetime) -> bool:
+    return any(rule_open(r, moment) for r in rules)
+
+
+def covered(rules: list, start: datetime, end: datetime) -> bool:
+    """Открыто ли место всё окно. Границы правил — целые часы, поэтому
+    достаточно проверить начало и каждый целый час внутри окна."""
+    if not is_open(rules, start):
+        return False
+    moment = start.replace(minute=0, second=0, microsecond=0) + timedelta(hours=1)
+    while moment < end:
+        if not is_open(rules, moment):
+            return False
+        moment += timedelta(hours=1)
+    return True
+
+
+def _dates_label(rule: dict) -> str:
+    import calendar
+    from datetime import date
+    if not rule.get("a"):
+        return ""
+    a, b = date.fromisoformat(rule["a"]), date.fromisoformat(rule["b"])
+    if a.day == 1 and a.month == b.month and a.year == b.year and \
+            b.day == calendar.monthrange(b.year, b.month)[1]:
+        return MONTH_NAMES[a.month - 1]
+    if a == b:
+        return f"{a:%d.%m}"
+    return f"{a:%d.%m}–{b:%d.%m}"
+
+
+def rule_label(rule: dict) -> str:
+    dates = _dates_label(rule)
+    week = schedule_label(rule.get("d"), rule.get("f", 0), rule.get("t", 24))
+    if dates and week.startswith("каждый день, "):
+        week = week[len("каждый день, "):]
+    return f"{dates}, {week}" if dates else week
+
+
+def rules_label(rules: list) -> str:
+    return "; ".join(rule_label(r) for r in rules)
 
 
 def overlaps(a_start: datetime, a_end: datetime,
@@ -208,32 +365,49 @@ def offer(spot: dict, start: datetime, hours: int, taken: list,
     комиссию за сделку владелец должен покрыть балансом: иначе он не
     сможет подтвердить, и человек зря прождёт.
     """
-    if minutes_left(spot["days"], spot["hour_from"], spot["hour_to"], start) < hours * 60:
-        return None
     end = start + timedelta(hours=hours)
+    if not covered(spot_rules(spot), start, end):
+        return None
     if any(overlaps(start, end, a, b) for a, b in taken):
         return None
-    amount = price_for(hours, spot["free_hours"], spot["price"])
+    amount = price_for(hours, spot["free_hours"], spot["price"], spot.get("day_price"))
     fee = fee_for(amount, percent)
     if fee > balance:
         return None
     return amount, fee
 
 
-def under_cap(spot: dict, cap: int) -> bool:
-    """Фильтр «цена за час»: 0 — любая, 1 — только бесплатные."""
+def under_cap(amount: int, hours: int, cap: int) -> bool:
+    """Фильтр «в среднем за час»: 0 — любая, 1 — только бесплатно.
+
+    Считаем по сумме за выбранное окно: у места с суточной ценой час
+    дешевле, чем у почасового, и сравнивать нужно то, что человек заплатит.
+    """
     if cap == 0:
         return True
     if cap == 1:
-        return not spot["price"]
-    return (spot["price"] or 0) <= cap
+        return amount == 0
+    return amount <= cap * hours
+
+
+def duration_label(hours: int) -> str:
+    if hours == 168:
+        return "неделя"
+    if hours >= 24 and hours % 24 == 0:
+        return f"{hours // 24} сут"
+    return f"{hours} ч"
 
 
 def window_label(start: datetime, hours: int) -> str:
     end = start + timedelta(hours=hours)
+    clock = f"{end:%H:%M}"
+    if clock == "00:00":
+        # Конец суток пишем «24:00» того же дня, а не «00:00» следующего:
+        # «по 2 января включительно» читается как «сб 02.01 24:00».
+        end, clock = end - timedelta(days=1), "24:00"
     day = f"{DAY_NAMES[start.weekday()]} {start:%d.%m}"
-    tail = f"{end:%H:%M}" if end.date() == start.date() else \
-        f"{DAY_NAMES[end.weekday()]} {end:%d.%m} {end:%H:%M}"
+    tail = clock if end.date() == start.date() else \
+        f"{DAY_NAMES[end.weekday()]} {end:%d.%m} {clock}"
     return f"{day}, {start:%H:%M}–{tail}"
 
 
@@ -270,8 +444,9 @@ async def ensure_tables():
             free_hours INT DEFAULT 0, price INT DEFAULT 0,
             active BOOLEAN DEFAULT TRUE,
             created_at TIMESTAMP DEFAULT NOW())""")
-        await conn.execute(f"ALTER TABLE {S}.park_spots "
-                           f"ADD COLUMN IF NOT EXISTS house_id BIGINT")
+        for column in ("house_id BIGINT", "rules TEXT", "day_price INT DEFAULT 0"):
+            await conn.execute(f"ALTER TABLE {S}.park_spots "
+                               f"ADD COLUMN IF NOT EXISTS {column}")
         await conn.execute(f"""
         CREATE TABLE IF NOT EXISTS {S}.park_rents (
             id SERIAL PRIMARY KEY,
@@ -391,7 +566,6 @@ _members = {}        # (чат, человек) → (состоит ли, до �
 
 async def houses() -> dict:
     """Подключённые домовые чаты: {номер чата: название}."""
-    import json
     try:
         raw = json.loads(await database.get_setting(HOUSES_KEY) or "{}")
         return {int(k): v for k, v in raw.items()}
@@ -400,7 +574,6 @@ async def houses() -> dict:
 
 
 async def save_houses(found: dict):
-    import json
     await database.set_setting(
         HOUSES_KEY, json.dumps({str(k): v for k, v in found.items()},
                                ensure_ascii=False))
@@ -439,7 +612,6 @@ async def is_member(chat_id: int, user_id: int) -> bool:
 
 
 async def test_members() -> set:
-    import json
     try:
         return set(json.loads(await database.get_setting(TEST_MEMBERS_KEY) or "[]"))
     except (ValueError, TypeError):
@@ -447,7 +619,6 @@ async def test_members() -> set:
 
 
 async def add_test_member(user_id: int):
-    import json
     found = await test_members() | {user_id}
     await database.set_setting(TEST_MEMBERS_KEY, json.dumps(sorted(found)))
 
@@ -548,8 +719,7 @@ async def search(viewer: int, house_ids, start: datetime, hours: int,
     pct = await percent()
     spots = [sp for sp in await _all(f"SELECT * FROM {S}.park_spots WHERE active ORDER BY id")
              if (sp["owner_id"] != viewer or sp.get("house_id") == TEST_HOUSE)
-             and sp.get("house_id") in house_ids
-             and under_cap(sp, cap)]
+             and sp.get("house_id") in house_ids]
     taken = await taken_of({sp["id"] for sp in spots})
     out = []
     for sp in spots:
@@ -557,7 +727,7 @@ async def search(viewer: int, house_ids, start: datetime, hours: int,
             continue
         got = offer(sp, start, hours, taken.get(sp["id"], []),
                     await balance(sp["owner_id"]), pct)
-        if got:
+        if got and under_cap(got[0], hours, cap):
             out.append((sp, *got))
     out.sort(key=lambda x: (x[1], x[0]["id"]))
     return out
@@ -586,11 +756,18 @@ def spot_line(sp: dict) -> str:
 
 
 def tariff_line(sp: dict) -> str:
-    if not sp["price"]:
+    price, day = sp.get("price") or 0, sp.get("day_price") or 0
+    if not price and not day:
         return "бесплатно"
-    if sp["free_hours"]:
-        return f"{sp['free_hours']} ч бесплатно, дальше {rub(sp['price'])}/ч"
-    return f"{rub(sp['price'])}/ч"
+    parts = []
+    if price:
+        parts.append(f"{rub(price)}/ч")
+    if day:
+        parts.append(f"{rub(day)}/сутки")
+    line = ", ".join(parts)
+    if sp.get("free_hours"):
+        line = f"{sp['free_hours']} ч бесплатно, дальше {line}"
+    return line
 
 
 def contact_line(p: dict, house: str = "") -> str:
@@ -800,14 +977,70 @@ async def find(call: CallbackQuery):
     if not await neighbour(call.message, call.from_user.id):
         return
     today = (await local_now()).date()
-    days = [today + timedelta(days=i) for i in range(DAYS_AHEAD)]
-    label = lambda d, i: ("Сегодня" if i == 0 else "Завтра" if i == 1
-                          else f"{DAY_NAMES[d.weekday()]} {d:%d.%m}")
-    buttons = [InlineKeyboardButton(text=label(d, i), callback_data=f"p_qd_{d:%Y%m%d}")
-               for i, d in enumerate(days)]
-    rows = [buttons[:2], buttons[2:5], buttons[5:], _back("p_home")]
-    await call.message.answer("📅 <b>Когда нужно место?</b>",
+    rows = [[InlineKeyboardButton(text="📆 Период: с … по …", callback_data="p_qp")]]
+    rows += _calendar(today, today, "p_qd_")
+    rows.append(_back("p_home"))
+    await call.message.answer(
+        "📅 <b>Когда нужно место?</b>\n\nОдин день — нажмите его. Несколько "
+        "дней подряд, например на Новый год, — «📆 Период».",
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=rows))
+
+
+def _calendar(first, today, prefix: str, days: int = DAYS_AHEAD) -> list:
+    label = lambda d: ("Сегодня" if d == today else
+                       "Завтра" if d == today + timedelta(days=1)
+                       else f"{DAY_NAMES[d.weekday()]} {d:%d.%m}")
+    buttons = [InlineKeyboardButton(text=label(d), callback_data=f"{prefix}{d:%Y%m%d}")
+               for d in (first + timedelta(days=i) for i in range(days))]
+    head = 2 if first == today else 0
+    return ([buttons[:head]] if head else []) + \
+        [buttons[i:i + 3] for i in range(head, len(buttons), 3)]
+
+
+@router.callback_query(F.data == "p_qp")
+async def period_first(call: CallbackQuery):
+    """Период: сначала первый день, потом последний."""
+    await call.answer()
+    today = (await local_now()).date()
+    rows = _calendar(today, today, "p_qp1_") + [_back("p_find")]
+    await call.message.answer("📆 <b>С какого дня?</b>",
                               reply_markup=InlineKeyboardMarkup(inline_keyboard=rows))
+
+
+@router.callback_query(F.data.startswith("p_qp1_"))
+async def period_last(call: CallbackQuery):
+    await call.answer()
+    code = call.data[len("p_qp1_"):]
+    first = _day(code).date()
+    today = (await local_now()).date()
+    rows = _calendar(first, today, f"p_qp2_{code}_", days=14) + [_back("p_qp")]
+    await call.message.answer(
+        f"📆 С {DAY_NAMES[first.weekday()]} {first:%d.%m} — <b>по какой день "
+        f"включительно?</b>", reply_markup=InlineKeyboardMarkup(inline_keyboard=rows))
+
+
+def period_window(first, last, now: datetime):
+    """(день, час или «сейчас», часов) — с начала первого дня до конца
+    последнего. Если первый день сегодня — с этой минуты."""
+    end = datetime.combine(last, datetime.min.time()) + timedelta(days=1)
+    if first <= now.date():
+        start, h = now.replace(second=0, microsecond=0), NOW
+    else:
+        start, h = datetime.combine(first, datetime.min.time()), "00"
+    hours = max(1, math.ceil((end - start).total_seconds() / 3600))
+    return f"{first:%Y%m%d}", h, hours
+
+
+@router.callback_query(F.data.startswith("p_qp2_"))
+async def period_done(call: CallbackQuery):
+    _, _, a, b = call.data.split("_")
+    first, last = _day(a).date(), _day(b).date()
+    if last < first:
+        await call.answer("Последний день раньше первого", show_alert=True)
+        return
+    await call.answer()
+    code, h, hours = period_window(first, last, await local_now())
+    await show_results(call, code, h, hours, 0)
 
 
 def _day(code: str):
@@ -840,10 +1073,11 @@ async def pick_day(call: CallbackQuery):
 async def pick_start(call: CallbackQuery):
     await call.answer()
     _, _, code, h = call.data.split("_")
-    buttons = [InlineKeyboardButton(text=f"{n} ч", callback_data=f"p_q_{code}_{h}_{n}_0")
+    buttons = [InlineKeyboardButton(text=duration_label(n),
+                                    callback_data=f"p_q_{code}_{h}_{n}_0")
                for n in HOUR_CHOICES]
-    rows = [buttons[:4], buttons[4:], _back(f"p_qd_{code}")]
-    await call.message.answer("⏳ <b>На сколько часов?</b>",
+    rows = [buttons[:4], buttons[4:7], buttons[7:], _back(f"p_qd_{code}")]
+    await call.message.answer("⏳ <b>На сколько?</b>",
                               reply_markup=InlineKeyboardMarkup(inline_keyboard=rows))
 
 
@@ -863,11 +1097,14 @@ CAP_LABEL = {0: "Любая", 1: "Бесплатно", 300: "до 300 ₽/ч",
 @router.callback_query(F.data.startswith("p_q_"))
 async def results(call: CallbackQuery):
     await call.answer()
+    _, _, code, h, hours, cap = call.data.split("_")
+    await show_results(call, code, h, int(hours), int(cap))
+
+
+async def show_results(call: CallbackQuery, code: str, h: str, hours: int, cap: int):
     mine = await neighbour(call.message, call.from_user.id)
     if not mine:
         return
-    _, _, code, h, hours, cap = call.data.split("_")
-    hours, cap = int(hours), int(cap)
     start = await window_start(code, h)
     if not start:
         await call.message.answer("Это время уже прошло — выберите другое.",
@@ -919,6 +1156,7 @@ async def spot_card(call: CallbackQuery):
         f"🅿️ <b>{spot_line(sp)}</b>\n🏠 {html.escape(house)}\n\n"
         f"Когда: {window_label(start, hours)}\n"
         f"Тариф: {tariff_line(sp)}\n"
+        f"График: {rules_label(spot_rules(sp))}\n"
         f"К оплате: <b>{'бесплатно' if not amount else rub(amount)}</b>\n\n"
         f"<i>Заявка уйдёт владельцу лично. Переводите ему, когда увидите "
         f"его номер, — время начнётся, когда он подтвердит, что деньги пришли.</i>",
@@ -1175,8 +1413,7 @@ async def extend(call: CallbackQuery):
         return
     sp = await spot(r["spot_id"])
     ends_local = await to_local(r["ends_at"])
-    if minutes_left(sp["days"], sp["hour_from"], sp["hour_to"],
-                    ends_local - timedelta(minutes=1)) < 61:
+    if not covered(spot_rules(sp), ends_local, ends_local + timedelta(hours=1)):
         await call.answer("По графику владельца дальше место занимать нельзя.",
                           show_alert=True)
         return
@@ -1190,8 +1427,8 @@ async def extend(call: CallbackQuery):
         return
     # Продление — тот же тариф с того часа, на котором остановились:
     # бесплатный час уже использован в начале.
-    amount = price_for(r["hours"] + 1, sp["free_hours"], sp["price"]) - \
-        price_for(r["hours"], sp["free_hours"], sp["price"])
+    amount = price_for(r["hours"] + 1, sp["free_hours"], sp["price"], sp.get("day_price")) - \
+        price_for(r["hours"], sp["free_hours"], sp["price"], sp.get("day_price"))
     fee = fee_for(amount, await percent())
     if fee > await balance(r["owner_id"]):
         await call.answer("Владелец сейчас не может продлить. Спросите его напрямую.",
@@ -1429,61 +1666,96 @@ async def new_floor(message: Message, state: FSMContext):
 async def new_landmark(message: Message, state: FSMContext):
     await state.update_data(landmark=message.text.strip()[:80])
     await state.set_state(NewSpot.schedule)
-    await message.answer(
-        "4. Когда место можно занимать? Выберите или напишите своё: "
-        "«пн-пт 8-20», «сб-вс круглосуточно», «каждый день 22-7».",
-        reply_markup=SCHEDULE_KB)
+    await message.answer(SCHEDULE_ASK, reply_markup=SCHEDULE_KB)
 
 
-async def _schedule_chosen(target, state: FSMContext, days, a, b):
-    await state.update_data(days=days, hour_from=a, hour_to=b)
+SCHEDULE_ASK = (
+    "4. Когда место можно занимать? Выберите кнопку или напишите своё, "
+    "можно с датами:\n\n"
+    "• «с 29 декабря по 7 января»\n"
+    "• «1 января с 12 до 17»\n"
+    "• «декабрь будни с 9 до 18»\n"
+    "• «декабрь выходные»\n"
+    "• «пн-пт 8-20», «каждый день 22-7»\n\n"
+    "Несколько периодов — через точку с запятой: «декабрь будни 9-18; "
+    "с 29 декабря по 7 января».")
+
+TARIFF_ASK = (
+    "5. Цена. Например:\n\n"
+    "• «бесплатно»\n"
+    "• «300 в час»\n"
+    "• «2000 в сутки»\n"
+    "• «300 в час, 2000 в сутки» — за сутки возьмётся не больше суточной\n"
+    "• «1 час бесплатно, дальше 300 в час»")
+
+
+async def _schedule_chosen(target, state: FSMContext, rules: list):
+    first = rules[0]
+    await state.update_data(rules=rules, days=first["d"], hour_from=first["f"],
+                            hour_to=first["t"])
     await state.set_state(NewSpot.price)
-    await target.answer(
-        f"✅ {schedule_label(days, a, b)}.\n\n"
-        "5. Цена. Напишите так: «1 час бесплатно, дальше 1000» — или "
-        "просто «300» за час, или «бесплатно».")
+    await target.answer(f"✅ {rules_label(rules)}.\n\n" + TARIFF_ASK)
 
 
 @router.callback_query(NewSpot.schedule, F.data.startswith("p_sch_"))
 async def new_schedule_button(call: CallbackQuery, state: FSMContext):
     _, _, days, a, b = call.data.split("_")
     await call.answer()
-    await _schedule_chosen(call.message, state, days, int(a), int(b))
+    await _schedule_chosen(call.message, state, [{"d": days, "f": int(a), "t": int(b)}])
 
 
 @router.message(NewSpot.schedule, F.text)
 async def new_schedule_text(message: Message, state: FSMContext):
-    parsed = parse_schedule(message.text)
+    parsed = parse_schedule(message.text, (await local_now()).date())
     if not parsed:
-        await message.answer("Не поняла график. Пример: «пн-пт 9-19».",
-                             reply_markup=SCHEDULE_KB)
+        await message.answer("Не поняла график. Примеры: «с 29 декабря по 7 января», "
+                             "«декабрь будни с 9 до 18».", reply_markup=SCHEDULE_KB)
         return
-    await _schedule_chosen(message, state, *parsed)
+    await _schedule_chosen(message, state, parsed)
 
 
 def parse_tariff(text: str):
-    """«1 час бесплатно, дальше 1000» → (1, 1000). «бесплатно» → (0, 0)."""
-    low = (text or "").lower()
-    numbers = [int(x) for x in re.findall(r"\d+", low.replace(" ", ""))]
-    if "бесплат" in low and not numbers:
-        return 0, 0
-    if "бесплат" in low and len(numbers) >= 2:
-        return min(numbers[0], 24), numbers[1]
-    if "бесплат" in low and len(numbers) == 1:
-        # «первый час бесплатно, дальше 1000» без цифры часа
-        return 1, numbers[0]
-    if len(numbers) == 1:
-        return 0, numbers[0]
-    return None
+    """(бесплатных часов, цена за час, цена за сутки) или None.
+
+    «бесплатно», «300 в час», «2000 в сутки», «300 в час, 2000 в сутки»,
+    «1 час бесплатно, дальше 1000», просто «300» — за час.
+    """
+    low = (text or "").lower().replace("ё", "е")
+    low = re.sub(r"(\d)\s+(?=\d{3}\b)", r"\1", low)          # «2 000» → «2000»
+    money = r"(\d+)\s*(?:₽|руб\w*|р\b\.?)?\s*"
+    free = 0
+    m = re.search(r"(\d+)\s*(?:час\w*|ч\b)\s*бесплат\w*", low)
+    if m:
+        free, low = min(int(m.group(1)), 24), low[:m.start()] + " " + low[m.end():]
+    elif re.search(r"перв\w*\s+час\w*\s+бесплат", low):
+        free, low = 1, re.sub(r"перв\w*\s+час\w*\s+бесплат\w*", " ", low)
+    day = 0
+    m = re.search(money + r"(?:в|за|/)?\s*(?:сутки|сут\w*|день|дн\w*)", low)
+    if m:
+        day, low = int(m.group(1)), low[:m.start()] + " " + low[m.end():]
+    hour = 0
+    m = re.search(money + r"(?:в|за|/)?\s*(?:час\w*|ч\b)", low)
+    if m:
+        hour, low = int(m.group(1)), low[:m.start()] + " " + low[m.end():]
+    left = [int(x) for x in re.findall(r"\d+", low)]
+    if not hour and len(left) == 1:
+        hour, left = left[0], []
+    if left:
+        return None
+    if not (hour or day) and "бесплат" not in (text or "").lower():
+        return None
+    if not (hour or day):
+        free = 0
+    return free, hour, day
 
 
 @router.message(NewSpot.price, F.text)
 async def new_price(message: Message, state: FSMContext):
     parsed = parse_tariff(message.text)
-    if not parsed or parsed[1] > 100_000:
-        await message.answer("Не поняла цену. Пример: «1 час бесплатно, дальше 1000».")
+    if not parsed or parsed[1] > 100_000 or parsed[2] > 1_000_000:
+        await message.answer("Не поняла цену.\n\n" + TARIFF_ASK)
         return
-    await state.update_data(free_hours=parsed[0], price=parsed[1])
+    await state.update_data(free_hours=parsed[0], price=parsed[1], day_price=parsed[2])
     me = await person(message.from_user.id)
     if me and me.get("phone"):
         await save_spot(message, state)
@@ -1524,18 +1796,20 @@ async def save_spot(message: Message, state: FSMContext):
         house_id, house = TEST_HOUSE, mine[TEST_HOUSE]
     await _run(
         f"""INSERT INTO {S}.park_spots (owner_id, place, floor, landmark, days,
-                hour_from, hour_to, free_hours, price, house_id)
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)""",
+                hour_from, hour_to, free_hours, price, house_id, rules, day_price)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)""",
         message.from_user.id, data["place"], data["floor"], data["landmark"],
         data["days"], data["hour_from"], data["hour_to"],
-        data["free_hours"], data["price"], house_id)
+        data["free_hours"], data["price"], house_id,
+        json.dumps(data.get("rules") or [], ensure_ascii=False), data.get("day_price") or 0)
     sp = {"place": data["place"], "floor": data["floor"], "landmark": data["landmark"],
-          "free_hours": data["free_hours"], "price": data["price"]}
+          "free_hours": data["free_hours"], "price": data["price"],
+          "day_price": data.get("day_price") or 0}
     pct = await percent()
     note = ""
-    if data["price"] and pct:
+    if (data["price"] or data.get("day_price")) and pct:
         need = fee_for(price_for(data["free_hours"] + 1, data["free_hours"],
-                                 data["price"]), pct)
+                                 data["price"], data.get("day_price")), pct)
         if await balance(message.from_user.id) < need:
             note = (f"\n\n⚠️ Чтобы место появилось в списке, пополните баланс: "
                     f"комиссия сервиса {pct}% с каждой сделки, на первый "
@@ -1543,7 +1817,7 @@ async def save_spot(message: Message, state: FSMContext):
     await message.answer(
         f"✅ <b>Место {spot_line(sp)} сдаётся</b> — соседям из чата "
         f"«{html.escape(house)}».\n\n"
-        f"{tariff_line(sp)}, {schedule_label(data['days'], data['hour_from'], data['hour_to'])}."
+        f"Тариф: {tariff_line(sp)}\nГрафик: {rules_label(data.get('rules') or [])}"
         f"{note}", reply_markup=home_kb())
 
 
@@ -1568,7 +1842,7 @@ async def my_spots(call: CallbackQuery):
         await call.message.answer(
             f"🅿️ <b>{spot_line(sp)}</b> — {state}\n"
             f"🏠 {html.escape((await houses()).get(sp.get('house_id'), 'дом не подключён'))}\n"
-            f"{tariff_line(sp)}, {schedule_label(sp['days'], sp['hour_from'], sp['hour_to'])}",
+            f"Тариф: {tariff_line(sp)}\nГрафик: {rules_label(spot_rules(sp))}",
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
                 InlineKeyboardButton(text=toggle, callback_data=f"p_t_{sp['id']}"),
                 InlineKeyboardButton(text="🗑 Удалить", callback_data=f"p_d_{sp['id']}")]]))
