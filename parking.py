@@ -463,20 +463,35 @@ async def houses_of(user_id: int) -> dict:
 
 NOT_NEIGHBOUR = ("🏠 Парковка — только для соседей.\n\n"
                  "Бот не нашёл вас ни в одном подключённом домовом чате. "
-                 "Если вы живёте в доме — вступите в его чат и нажмите /start "
-                 "снова.")
+                 "Если ваш дом уже подключён — вступите в его чат и нажмите "
+                 "/start снова.\n\n"
+                 "Если нет — подключите свой дом: кнопка ниже.")
 NO_HOUSES = ("🏠 Парковка ещё не подключена ни к одному домовому чату.\n\n"
-             "Добавьте бота в чат дома и напишите там /дом.")
+             "Подключите свой дом — кнопка ниже.")
+HOW_TO_CONNECT = (
+    "🏠 <b>Как подключить свой дом</b>\n\n"
+    "1. Нажмите «Добавить бота в чат дома» и выберите чат.\n"
+    "2. Если вы администратор чата — запрос уйдёт сам. Если нет — "
+    "попросите администратора написать в чате <code>/house</code>.\n"
+    "3. Владелица сервиса проверит и подтвердит — бот напишет об этом в "
+    "чат.\n\n"
+    "Боту в чате права администратора не нужны, и сам он туда ничего не "
+    "пишет — только отвечает на /start.")
+
+
+def connect_kb() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(
+        text="🏠 Подключить мой дом", callback_data="p_connect")]])
 
 
 async def neighbour(target, user_id: int):
     """Дома человека — или отказ на экране и None."""
     if not await houses():
-        await target.answer(NO_HOUSES)
+        await target.answer(NO_HOUSES, reply_markup=connect_kb())
         return None
     mine = await houses_of(user_id)
     if not mine:
-        await target.answer(NOT_NEIGHBOUR)
+        await target.answer(NOT_NEIGHBOUR, reply_markup=connect_kb())
         return None
     return mine
 
@@ -616,6 +631,11 @@ async def in_group(message: Message):
     Списки и заявки в общем чате превратили бы его в ленту объявлений,
     и бота выгнали бы оттуда через день. Всё остальное — в личке.
     """
+    # Бота добавили кнопкой «Подключить мой дом»: Телеграм сам присылает
+    # «/start house» — это та же просьба, что /house.
+    if (message.text.split(maxsplit=1) + [""])[1].strip() == "house":
+        await bind_house(message)
+        return
     link = f"https://t.me/{BOT['username']}?start=go" if BOT["username"] else ""
     if not link:
         return
@@ -689,6 +709,14 @@ async def bind_house(message: Message):
     except Exception as e:
         logging.warning(f"Парковка: запрос на подключение чата не ушёл: {e}")
         await message.answer("Запрос не отправился — напишите владелице сервиса.")
+
+
+@router.callback_query(F.data == "p_connect")
+async def connect(call: CallbackQuery):
+    await call.answer()
+    add = f"https://t.me/{BOT['username'].lstrip('@')}?startgroup=house"
+    await call.message.answer(HOW_TO_CONNECT, reply_markup=InlineKeyboardMarkup(
+        inline_keyboard=[[InlineKeyboardButton(text="➕ Добавить бота в чат дома", url=add)]]))
 
 
 @router.callback_query(F.data.startswith("p_hok_") | F.data.startswith("p_hno_"))

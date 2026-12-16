@@ -451,3 +451,24 @@ def test_тест_включается_только_владелице():
     import inspect
     src = inspect.getsource(parking.admin)
     assert src.index("config.is_admin") < src.index("test_mode")
+
+
+def test_кто_не_сосед_видит_как_подключить_свой_дом(house):
+    said = []
+
+    class Target:
+        async def answer(self, text, reply_markup=None, **k):
+            said.append((text, reply_markup))
+
+    assert asyncio.run(parking.neighbour(Target(), 99)) is None
+    text, kb = said[0]
+    assert "подключите свой дом" in text.lower()
+    assert kb.inline_keyboard[0][0].callback_data == "p_connect"
+
+
+def test_бота_добавили_кнопкой_и_это_просьба_подключить():
+    """«Добавить бота в чат» ведёт по ссылке ?startgroup=house — Телеграм
+    присылает в чат «/start house», и это то же самое, что /house."""
+    import inspect
+    assert '"house"' in inspect.getsource(parking.in_group)
+    assert "startgroup=house" in inspect.getsource(parking.connect)
