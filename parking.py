@@ -733,6 +733,43 @@ async def search(viewer: int, house_ids, start: datetime, hours: int,
     return out
 
 
+async def own_notes(viewer: int, house_ids, start: datetime, hours: int) -> list:
+    """Строки о своих местах на это окно: видят ли их соседи и почему нет.
+
+    Себе своё место не сдашь, но владельцу нужно видеть, что оно в
+    поиске есть, — иначе «мест нет» читается как «место не сохранилось».
+    """
+    pct = await percent()
+    spots = [sp for sp in await _all(f"SELECT * FROM {S}.park_spots WHERE active ORDER BY id")
+             if sp["owner_id"] == viewer and sp.get("house_id") in house_ids
+             and sp.get("house_id") != TEST_HOUSE]
+    if not spots:
+        return []
+    taken = await taken_of({sp["id"] for sp in spots})
+    have = await balance(viewer)
+    out = []
+    for sp in spots:
+        end = start + timedelta(hours=hours)
+        name = f"Ваше место № {html.escape(str(sp['place']))}"
+        if not covered(spot_rules(sp), start, end):
+            out.append(f"{name}: по вашему графику в это время не сдаётся "
+                       f"({rules_label(spot_rules(sp))}).")
+            continue
+        if any(overlaps(start, end, a, b) for a, b in taken.get(sp["id"], [])):
+            out.append(f"{name}: на это время уже есть заявка или бронь.")
+            continue
+        amount = price_for(hours, sp["free_hours"], sp["price"], sp.get("day_price"))
+        fee = fee_for(amount, pct)
+        if fee > have:
+            out.append(f"{name}: соседи его <b>не видят</b> — комиссия сервиса "
+                       f"{rub(fee)}, а на балансе {rub(have)}. Пополните "
+                       f"«💰 Баланс владельца».")
+        else:
+            out.append(f"{name}: соседи видят его за "
+                       f"{'бесплатно' if not amount else rub(amount)}.")
+    return out
+
+
 async def rent(rent_id: int):
     return await _one(f"SELECT * FROM {S}.park_rents WHERE id=$1", rent_id)
 
@@ -1054,16 +1091,16 @@ async def pick_day(call: CallbackQuery):
     day = _day(code)
     now = await local_now()
     hours = range(24)
-    buttons = []
+    buttons, top = [], []
     if day.date() == now.date():
-        buttons.append(InlineKeyboardButton(text="Сейчас", callback_data=f"p_qh_{code}_{NOW}"))
+        top = [[InlineKeyboardButton(text="⚡ Сейчас", callback_data=f"p_qh_{code}_{NOW}")]]
         hours = range(now.hour + 1, 24)
     elif day.date() < now.date():
         await call.message.answer("Этот день уже прошёл — выберите другой.")
         return
     buttons += [InlineKeyboardButton(text=f"{h:02d}:00", callback_data=f"p_qh_{code}_{h:02d}")
                 for h in hours]
-    rows = [buttons[i:i + 6] for i in range(0, len(buttons), 6)] + [_back("p_find")]
+    rows = top + [buttons[i:i + 6] for i in range(0, len(buttons), 6)] + [_back("p_find")]
     await call.message.answer(
         f"🕐 <b>{DAY_NAMES[day.weekday()]} {day:%d.%m} — во сколько заехать?</b>",
         reply_markup=InlineKeyboardMarkup(inline_keyboard=rows))
@@ -1126,8 +1163,11 @@ async def show_results(call: CallbackQuery, code: str, h: str, hours: int, cap: 
         head += (f"Свободно: {len(found)}" + (f", показаны 20 самых дешёвых" if len(found) > 20 else "")
                  + ". Цена — за всё время. Фильтр по цене за час — ниже.")
     else:
-        head += ("Свободных мест на это время нет. Попробуйте другое время "
-                 "или снимите фильтр по цене.")
+        head += ("Свободных мест у соседей на это время нет. Попробуйте другое "
+                 "время или снимите фильтр по цене.")
+    notes = await own_notes(call.from_user.id, set(mine), start, hours)
+    if notes:
+        head += "\n\n" + "\n".join(f"👁 {n}" for n in notes)
     await call.message.answer(head, reply_markup=InlineKeyboardMarkup(inline_keyboard=rows))
 
 
@@ -1729,12 +1769,16 @@ def parse_tariff(text: str):
         free, low = min(int(m.group(1)), 24), low[:m.start()] + " " + low[m.end():]
     elif re.search(r"перв\w*\s+час\w*\s+бесплат", low):
         free, low = 1, re.sub(r"перв\w*\s+час\w*\s+бесплат\w*", " ", low)
+    # Цена бывает и после слова: «сутки 5000», «за час 300». Сначала ищем
+    # так — иначе в «дальше 1000 сутки 5000» сутками стала бы тысяча.
     day = 0
-    m = re.search(money + r"(?:в|за|/)?\s*(?:сутки|сут\w*|день|дн\w*)", low)
+    m = (re.search(r"(?:сутки|сут\w*)\s*[-—:=]?\s*(\d+)", low)
+         or re.search(money + r"(?:в|за|/)?\s*(?:сутки|сут\w*|день|дн\w*)", low))
     if m:
         day, low = int(m.group(1)), low[:m.start()] + " " + low[m.end():]
     hour = 0
-    m = re.search(money + r"(?:в|за|/)?\s*(?:час\w*|ч\b)", low)
+    m = (re.search(r"\bчас\w*\s*[-—:=]?\s*(\d+)", low)
+         or re.search(money + r"(?:в|за|/)?\s*(?:час\w*|ч\b)", low))
     if m:
         hour, low = int(m.group(1)), low[:m.start()] + " " + low[m.end():]
     left = [int(x) for x in re.findall(r"\d+", low)]
@@ -1844,8 +1888,90 @@ async def my_spots(call: CallbackQuery):
             f"🏠 {html.escape((await houses()).get(sp.get('house_id'), 'дом не подключён'))}\n"
             f"Тариф: {tariff_line(sp)}\nГрафик: {rules_label(spot_rules(sp))}",
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                InlineKeyboardButton(text="📅 График", callback_data=f"p_es_{sp['id']}"),
+                InlineKeyboardButton(text="💰 Цена", callback_data=f"p_ep_{sp['id']}")], [
                 InlineKeyboardButton(text=toggle, callback_data=f"p_t_{sp['id']}"),
                 InlineKeyboardButton(text="🗑 Удалить", callback_data=f"p_d_{sp['id']}")]]))
+
+
+class EditSpot(StatesGroup):
+    schedule = State()
+    price = State()
+
+
+async def _own_spot(call: CallbackQuery, prefix: str):
+    sp = await spot(int(call.data[len(prefix):]))
+    if not sp or sp["owner_id"] != call.from_user.id:
+        await call.answer("Это не ваше место", show_alert=True)
+        return None
+    await call.answer()
+    return sp
+
+
+@router.callback_query(F.data.startswith("p_es_"))
+async def edit_schedule(call: CallbackQuery, state: FSMContext):
+    sp = await _own_spot(call, "p_es_")
+    if not sp:
+        return
+    await state.clear()
+    await state.set_state(EditSpot.schedule)
+    await state.update_data(spot=sp["id"])
+    await call.message.answer(
+        f"📅 Сейчас: {rules_label(spot_rules(sp))}.\n\n"
+        + SCHEDULE_ASK.split(". ", 1)[1], reply_markup=SCHEDULE_KB)
+
+
+async def _save_schedule(target, state: FSMContext, rules: list):
+    data = await state.get_data()
+    await state.clear()
+    first = rules[0]
+    await _run(f"""UPDATE {S}.park_spots SET rules=$2, days=$3, hour_from=$4, hour_to=$5
+                   WHERE id=$1""", data["spot"], json.dumps(rules, ensure_ascii=False),
+               first["d"], first["f"], first["t"])
+    await target.answer(f"✅ Новый график: {rules_label(rules)}.", reply_markup=home_kb())
+
+
+@router.callback_query(EditSpot.schedule, F.data.startswith("p_sch_"))
+async def edit_schedule_button(call: CallbackQuery, state: FSMContext):
+    _, _, days, a, b = call.data.split("_")
+    await call.answer()
+    await _save_schedule(call.message, state, [{"d": days, "f": int(a), "t": int(b)}])
+
+
+@router.message(EditSpot.schedule, F.text.regexp(r"^[^/]"))
+async def edit_schedule_text(message: Message, state: FSMContext):
+    rules = parse_schedule(message.text, (await local_now()).date())
+    if not rules:
+        await message.answer("Не поняла график. Примеры: «с 29 декабря по 7 января», "
+                             "«декабрь будни с 9 до 18».", reply_markup=SCHEDULE_KB)
+        return
+    await _save_schedule(message, state, rules)
+
+
+@router.callback_query(F.data.startswith("p_ep_"))
+async def edit_price(call: CallbackQuery, state: FSMContext):
+    sp = await _own_spot(call, "p_ep_")
+    if not sp:
+        return
+    await state.clear()
+    await state.set_state(EditSpot.price)
+    await state.update_data(spot=sp["id"])
+    await call.message.answer(f"💰 Сейчас: {tariff_line(sp)}.\n\n"
+                              + TARIFF_ASK.split(". ", 1)[1])
+
+
+@router.message(EditSpot.price, F.text.regexp(r"^[^/]"))
+async def edit_price_text(message: Message, state: FSMContext):
+    parsed = parse_tariff(message.text)
+    if not parsed or parsed[1] > 100_000 or parsed[2] > 1_000_000:
+        await message.answer("Не поняла цену.\n\n" + TARIFF_ASK)
+        return
+    data = await state.get_data()
+    await state.clear()
+    await _run(f"UPDATE {S}.park_spots SET free_hours=$2, price=$3, day_price=$4 WHERE id=$1",
+               data["spot"], *parsed)
+    sp = {"free_hours": parsed[0], "price": parsed[1], "day_price": parsed[2]}
+    await message.answer(f"✅ Новая цена: {tariff_line(sp)}.", reply_markup=home_kb())
 
 
 @router.callback_query(F.data.startswith("p_t_"))

@@ -548,3 +548,38 @@ def test_период_с_сегодня_начинается_с_этой_мин�
 
 def test_кнопки_периода_влезают_в_телеграм():
     assert len("p_qp2_20261231_20270102".encode()) <= 64
+
+
+def test_цена_после_слова():
+    assert parking.parse_tariff("1 час бесплатно, дальше 1000 сутки 5000") == (1, 1000, 5000)
+    assert parking.parse_tariff("за час 300, за сутки 2000") == (0, 300, 2000)
+
+
+def test_своё_место_в_поиске_видно_с_объяснением(house, monkeypatch):
+    """Владелец ищет и не видит своего места — думает, что оно не
+    сохранилось. Теперь под выдачей сказано, видят ли его соседи."""
+    own = dict(SPOT, owner_id=1, free_hours=1, price=1000)
+    _spots(monkeypatch, [own])
+
+    async def poor(owner):
+        return 0
+
+    monkeypatch.setattr(parking, "balance", poor)
+    notes = asyncio.run(parking.own_notes(1, {HOUSE}, TUE_12, 3))
+    assert len(notes) == 1 and "не видят" in notes[0] and "200 ₽" in notes[0]
+    notes = asyncio.run(parking.own_notes(1, {HOUSE}, TUE_12, 1))
+    assert "видят его за бесплатно" in notes[0]
+
+
+def test_своё_место_закрытое_по_графику(house, monkeypatch):
+    own = dict(SPOT, owner_id=1, rules='[{"d":"12345","f":9,"t":19}]')
+    _spots(monkeypatch, [own])
+    notes = asyncio.run(parking.own_notes(1, {HOUSE}, SAT_10, 1))
+    assert "по вашему графику" in notes[0]
+
+
+def test_править_график_и_цену_может_только_владелец():
+    import inspect
+    assert "_own_spot" in inspect.getsource(parking.edit_schedule)
+    assert "_own_spot" in inspect.getsource(parking.edit_price)
+    assert 'sp["owner_id"] != call.from_user.id' in inspect.getsource(parking._own_spot)
