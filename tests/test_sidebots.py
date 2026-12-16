@@ -321,7 +321,7 @@ def test_пока_ни_один_чат_не_подключён_парковка_
             said.append(text)
 
     assert asyncio.run(parking.neighbour(Target(), 1)) is None
-    assert "/дом" in said[0]
+    assert "подключите свой дом" in said[0].lower()
 
 
 def _spots(monkeypatch, spots, taken=None):
