@@ -405,3 +405,49 @@ def test_чат_подключает_владелица_сервиса_а_не_�
     assert "config.is_admin(user.id)" in src and "p_hok_" in src
     decide = inspect.getsource(parking.decide_house)
     assert "config.is_admin(call.from_user.id)" in decide
+
+
+# --- тестовый дом: проверить без настоящего домового чата ----------------
+
+@pytest.fixture
+def test_house(monkeypatch):
+    store = {}
+
+    async def get(key):
+        return store.get(key)
+
+    async def put(key, value):
+        store[key] = value
+
+    monkeypatch.setattr(parking.database, "get_setting", get)
+    monkeypatch.setattr(parking.database, "set_setting", put)
+    monkeypatch.setattr(parking.config, "is_admin", lambda uid: uid == 1)
+    return store
+
+
+def test_в_тестовом_доме_соседи_по_списку_а_не_по_телеграму(test_house):
+    asyncio.run(parking.add_test_member(1))
+    assert asyncio.run(parking.is_member(parking.TEST_HOUSE, 1))
+    assert not asyncio.run(parking.is_member(parking.TEST_HOUSE, 5))
+
+
+def test_номер_тестового_дома_не_совпадёт_с_настоящим_чатом():
+    assert parking.TEST_HOUSE > 0, "у групп и каналов Телеграма номера отрицательные"
+
+
+def test_в_тестовом_доме_своё_место_можно_снять(house, monkeypatch):
+    spot = dict(SPOT, house_id=parking.TEST_HOUSE, owner_id=1)
+
+    async def members():
+        return {1}
+
+    monkeypatch.setattr(parking, "test_members", members)
+    _spots(monkeypatch, [spot, dict(SPOT, id=2, owner_id=1)])
+    assert [i for i, _ in _found(1, {HOUSE, parking.TEST_HOUSE})] == [1], \
+        "в настоящем доме своё место себе по-прежнему не предлагается"
+
+
+def test_тест_включается_только_владелице():
+    import inspect
+    src = inspect.getsource(parking.admin)
+    assert src.index("config.is_admin") < src.index("test_mode")

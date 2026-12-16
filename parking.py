@@ -57,6 +57,15 @@ PAY_KEY = "park_pay_hint"          # куда владельцы перевод�
 TZ_KEY = "park_tz"                 # смещение от UTC в часах
 HOUSES_KEY = "park_houses"         # подключённые домовые чаты: {id: название}
 MEMBER_TTL = 30 * 60               # сколько помним ответ «состоит в чате»
+# Тестовый дом — чтобы проверить сервис без настоящего домового чата.
+# Номер положительный: у настоящих групп он всегда отрицательный, так что
+# спутать нельзя. «Соседи» тестового дома — список в настройке: владелица
+# и те, кто пришёл по её ссылке-приглашению. В нём можно снять и своё
+# место — иначе одной не проверить ни заявку, ни «заберите машину».
+TEST_HOUSE = 1
+TEST_TITLE = "🧪 Тестовый дом"
+TEST_MEMBERS_KEY = "park_test_members"
+TEST_CODE_KEY = "park_test_code"
 FEE_DEFAULT = 10
 HOLD_MINUTES = 20                  # сколько заявка ждёт ответа владельца
 WARN_MINUTES = 15                  # за сколько до конца напомнить
@@ -411,6 +420,8 @@ async def is_member(chat_id: int, user_id: int) -> bool:
     и ходить в Телеграм за каждым при каждом открытии незачем.
     """
     import time
+    if chat_id == TEST_HOUSE:
+        return user_id in await test_members()
     key = (chat_id, user_id)
     kept = _members.get(key)
     if kept and kept[1] > time.time():
@@ -425,6 +436,20 @@ async def is_member(chat_id: int, user_id: int) -> bool:
         logging.info(f"Парковка: не узнала, состоит ли {user_id} в {chat_id}: {e}")
     _members[key] = (ok, time.time() + MEMBER_TTL)
     return ok
+
+
+async def test_members() -> set:
+    import json
+    try:
+        return set(json.loads(await database.get_setting(TEST_MEMBERS_KEY) or "[]"))
+    except (ValueError, TypeError):
+        return set()
+
+
+async def add_test_member(user_id: int):
+    import json
+    found = await test_members() | {user_id}
+    await database.set_setting(TEST_MEMBERS_KEY, json.dumps(sorted(found)))
 
 
 async def houses_of(user_id: int) -> dict:
@@ -507,7 +532,8 @@ async def search(viewer: int, house_ids, start: datetime, hours: int,
     """
     pct = await percent()
     spots = [sp for sp in await _all(f"SELECT * FROM {S}.park_spots WHERE active ORDER BY id")
-             if sp["owner_id"] != viewer and sp.get("house_id") in house_ids
+             if (sp["owner_id"] != viewer or sp.get("house_id") == TEST_HOUSE)
+             and sp.get("house_id") in house_ids
              and under_cap(sp, cap)]
     taken = await taken_of({sp["id"] for sp in spots})
     out = []
@@ -701,6 +727,15 @@ async def decide_house(call: CallbackQuery):
 async def start(message: Message, state: FSMContext):
     await state.clear()
     await save_person(message.from_user)
+    payload = (message.text.split(maxsplit=1) + [""])[1].strip()
+    if payload.startswith("test_"):
+        code = await database.get_setting(TEST_CODE_KEY)
+        if code and payload == f"test_{code}" and TEST_HOUSE in await houses():
+            await add_test_member(message.from_user.id)
+            await message.answer(f"🧪 Вы в «{TEST_TITLE}» — можно сдавать и снимать "
+                                 f"места для проверки.")
+        else:
+            await message.answer("Эта тестовая ссылка больше не действует.")
     if not await neighbour(message, message.from_user.id):
         return
     await message.answer(HOME, reply_markup=home_kb())
@@ -1457,6 +1492,8 @@ async def save_spot(message: Message, state: FSMContext):
         await message.answer(NOT_NEIGHBOUR)
         return
     house_id, house = next(iter(mine.items()))
+    if TEST_HOUSE in mine:
+        house_id, house = TEST_HOUSE, mine[TEST_HOUSE]
     await _run(
         f"""INSERT INTO {S}.park_spots (owner_id, place, floor, landmark, days,
                 hour_from, hour_to, free_hours, price, house_id)
@@ -1639,6 +1676,9 @@ async def admin(message: Message):
         await database.set_setting(PAY_KEY, parts[2].strip()[:400])
         await message.answer("✅ Владельцы увидят это в «Балансе».")
         return
+    if len(parts) >= 2 and parts[1] in ("тест", "test"):
+        await test_mode(message, parts[2].strip().lower() if len(parts) > 2 else "")
+        return
     earned = await _one(f"SELECT earned FROM {S}.park_wallet WHERE owner_id=0")
     stats = await _one(f"""SELECT COUNT(*) FILTER (WHERE status IN ('active','done')) AS deals,
                                   COALESCE(SUM(fee) FILTER (WHERE status IN ('active','done')), 0) AS fees
@@ -1653,7 +1693,37 @@ async def admin(message: Message):
         f"Пополнений ждут проверки: {waiting['n']}\n\n"
         f"Процент: {await percent()}%\nКак пополнять: {html.escape(hint)}\n\n"
         f"<code>/админ процент 10</code>\n"
-        f"<code>/админ пополнение СБП +7… Т-банк, Имя</code>")
+        f"<code>/админ пополнение СБП +7… Т-банк, Имя</code>\n"
+        f"<code>/админ тест</code> — тестовый дом без домового чата")
+
+
+async def test_mode(message: Message, word: str):
+    import secrets
+    found = await houses()
+    if word in ("выкл", "off"):
+        found.pop(TEST_HOUSE, None)
+        await save_houses(found)
+        await database.set_setting(TEST_CODE_KEY, "")
+        await message.answer(f"🧪 «{TEST_TITLE}» выключен: его места больше никому "
+                             f"не видны, ссылка-приглашение не действует.")
+        return
+    found[TEST_HOUSE] = TEST_TITLE
+    await save_houses(found)
+    await add_test_member(message.from_user.id)
+    code = await database.get_setting(TEST_CODE_KEY)
+    if not code:
+        code = secrets.token_hex(4)
+        await database.set_setting(TEST_CODE_KEY, code)
+    link = f"https://t.me/{BOT['username'].lstrip('@')}?start=test_{code}"
+    await message.answer(
+        f"🧪 <b>{TEST_TITLE} включён</b>\n\n"
+        f"Вы в нём. Теперь /start — и можно:\n"
+        f"• «Сдать место» — оно уйдёт в тестовый дом;\n"
+        f"• «Найти место» — в тестовом доме видно и своё место, его можно "
+        f"снять самой: заявка, подтверждение и «заберите машину» придут вам "
+        f"с обеих сторон.\n\n"
+        f"Чтобы проверить вдвоём, отправьте второму аккаунту ссылку:\n{link}\n\n"
+        f"Выключить: <code>/админ тест выкл</code>")
 
 
 # =====================================================================
