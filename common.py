@@ -152,14 +152,22 @@ async def cmd_start(message: Message, state: FSMContext, bot: Bot):
         )
         return
 
+    # Пришёл по ссылке из канала — визитку не показываем вовсе. Логотип,
+    # выбор языка и меню из десяти разделов вставали поверх того, ради
+    # чего человек нажал, и выглядело это как сбой. Визитка — только на
+    # голый /start, когда человек сам открыл бота.
+    if source:
+        await from_link(message, source)
+        return
+
     # Картинка стартового экрана была вписана прямо сюда и настройку не
     # читала: /banner главная сохранял фото, а экран показывал прежнее.
     fast_file_id = config.MAIN_BANNER
-    
+
     await message.answer_photo(
         photo=fast_file_id,
         caption=(
-            "👋 Здравствуйте! Пожалуйста, выведите язык интерфейса:\n"
+            "👋 Здравствуйте! Пожалуйста, выберите язык интерфейса:\n"
             "🌍 Please select your interface language:\n"
             "🇫🇷 S'il vous plaît, choisissez votre langue:\n"
             "🇮🇱 אנא בחר את שפת הממשק:"
@@ -167,26 +175,49 @@ async def cmd_start(message: Message, state: FSMContext, bot: Bot):
         reply_markup=inline_kb.language_menu
     )
 
-    # Пришедшему по ссылке сразу даём дорогу туда, зачем он шёл. Отдельным
-    # сообщением, а не заменой языкового экрана: язык всё равно нужно
-    # выбрать, а искать свой раздел человек не обязан.
+
+
+LINK_LABELS = {
+    "genetics_order": "🧬 Заказать расшифровку",
+    "tennis_shop_referral": "🎾 Теннисный магазин",
+    "sport_tennis": "🎾 Большой теннис",
+    "intellect_books": "📚 Книжная полка",
+    "sport_travel": "🌍 Путешествия",
+    "menu_claude": "🤖 Чат AI",
+    "menu_game": "🎮 Игры",
+    "rally_open": "🎾 Розыгрыш",
+}
+
+
+async def from_link(message: Message, source: str):
+    """Пришёл по ссылке, и свой обработчик у неё не нашёлся или передал ход.
+
+    Язык не спрашиваем: канал русский, и кто пришёл из него, читает
+    по-русски. Выбрать другой можно в любой момент через /start.
+    """
+    uid = message.from_user.id
+    try:
+        if not await database.get_user_language(uid):
+            await database.set_user_language(uid, "ru")
+    except Exception:
+        pass
     target = DEEP_LINKS.get(source)
     if target:
-        labels = {
-            "genetics_order": "🧬 Заказать расшифровку",
-            "tennis_shop_referral": "🎾 Теннисный магазин",
-            "sport_tennis": "🎾 Большой теннис",
-            "intellect_books": "📚 Книжная полка",
-            "sport_travel": "🌍 Путешествия",
-            "menu_claude": "🤖 Чат AI",
-            "menu_game": "🎮 Игры",
-            "rally_open": "🎾 Розыгрыш",
-        }
         await message.answer(
             "Вы пришли по ссылке — вот она:",
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-                InlineKeyboardButton(text=labels.get(target, "Открыть"),
+                InlineKeyboardButton(text=LINK_LABELS.get(target, "Открыть"),
                                      callback_data=target)]]))
+    elif not source.startswith(ANSWERED_PREFIXES):
+        await message.answer("Ссылка устарела или набрана с ошибкой. "
+                             "Все разделы бота — /start.")
+
+
+# Ссылки, чей обработчик уже ответил сам и передал ход дальше только по
+# старой привычке «пусть ещё покажут приветствие». Им ничего не дописываем.
+ANSWERED_PREFIXES = ("findbook", "art-", "ask-", "lead-", "tm-", "check_")
+
+
 
 @router.callback_query(F.data.startswith("lang_"))
 async def set_language(call: CallbackQuery, bot: Bot):
