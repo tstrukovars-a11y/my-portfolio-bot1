@@ -200,6 +200,7 @@ def get_travel_main_menu(lang):
     hotel = "🏨 Бронирование" if lang == "ru" else "🏨 Booking"
     back = "🔙 Назад" if lang == "ru" else "🔙 Back"
     places = "🌍 Страны и локации" if lang == "ru" else "🌍 Countries & places"
+    mymap = "🧭 Моя карта путешествий" if lang == "ru" else "🧭 My travel map"
     # Язык на слух — здесь, а не в «Интеллекте»: он нужен не для развития,
     # а чтобы понять автоответчик и заказать кофе в чужой стране.
     la = "🎧 Язык на слух" if lang == "ru" else "🎧 Language by ear"
@@ -213,6 +214,8 @@ def get_travel_main_menu(lang):
         [InlineKeyboardButton(text=ca, callback_data="lang_call")],
         [InlineKeyboardButton(text=ex, callback_data="xch_open")],
         [InlineKeyboardButton(text=places, callback_data="travel_places")],
+        # Своя карта: где человек был — и из канала, и сам по себе.
+        [InlineKeyboardButton(text=mymap, callback_data="tmap_open")],
         [InlineKeyboardButton(text=sim, callback_data="sim_open")],
         [InlineKeyboardButton(text=hotel, callback_data="hotel_open")],
         [InlineKeyboardButton(text=back, callback_data="menu_sport")]

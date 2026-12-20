@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Моя карта путешествий</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<style>
+  :root {
+    --bg: var(--tg-theme-bg-color, #f6f7f4);
+    --text: var(--tg-theme-text-color, #1d2320);
+    --hint: var(--tg-theme-hint-color, #6b746f);
+    --card: var(--tg-theme-secondary-bg-color, #ffffff);
+    --mine: #2f6fdb;      /* свои места — синие булавки */
+    --seen: #2e9d63;      /* места из канала — зелёные */
+    --pub: #d88a1c;       /* вышедшие в канале — с золотой каймой */
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+    font: 15px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+  #bar { position: absolute; z-index: 1000; top: 10px; left: 10px; right: 10px;
+    background: var(--card); border-radius: 14px; padding: 10px 14px;
+    box-shadow: 0 2px 10px rgba(0,0,0,.15); display: flex; gap: 14px; align-items: center; }
+  #bar h1 { font-size: 15px; margin: 0; flex: 1; }
+  .stat { font-size: 13px; color: var(--hint); white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 4px; vertical-align: 1px; }
+  #map { position: absolute; inset: 0; }
+  #empty { position: absolute; z-index: 999; left: 16px; right: 16px; bottom: 24px;
+    background: var(--card); border-radius: 14px; padding: 14px 16px; display: none;
+    box-shadow: 0 2px 10px rgba(0,0,0,.15); }
+  #empty b { display: block; margin-bottom: 4px; }
+  .leaflet-popup-content { margin: 12px 14px; font-size: 14px; }
+  .leaflet-popup-content h3 { margin: 0 0 4px; font-size: 15px; }
+  .leaflet-popup-content p { margin: 0 0 8px; white-space: pre-wrap; }
+  .tag { font-size: 12px; color: #6b746f; }
+  .del { border: 0; background: none; color: #c0392b; padding: 0; font: inherit; cursor: pointer; }
+  .del:focus-visible { outline: 2px solid #c0392b; outline-offset: 2px; }
+</style>
+</head>
+<body>
+<div id="map" role="application" aria-label="Карта ваших мест"></div>
+<div id="bar">
+  <h1>Моя карта</h1>
+  <span class="stat"><span class="dot" style="background:var(--mine)"></span><span id="n-mine">0</span> моих</span>
+  <span class="stat"><span class="dot" style="background:var(--seen)"></span><span id="n-seen">0</span> из канала</span>
+</div>
+<div id="empty"><b>Пока на карте пусто</b>
+  Нажмите «📍 Я здесь был» под постом о месте в канале или добавьте своё место кнопкой внизу.</div>
+<script>
+const tg = window.Telegram && Telegram.WebApp;
+if (tg) { tg.ready(); tg.expand(); }
+
+const map = L.map("map", { zoomControl: false, worldCopyJump: true }).setView([48, 20], 3);
+L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+  maxZoom: 18, attribution: "© OpenStreetMap"
+}).addTo(map);
+L.control.zoom({ position: "bottomright" }).addTo(map);
+
+let addLink = "";
+const layer = L.layerGroup().addTo(map);
+
+function esc(s) {
+  return String(s || "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+}
+
+function pin(lat, lon, color, ring) {
+  return L.circleMarker([lat, lon], {
+    radius: 9, weight: ring ? 4 : 2, color: ring ? getComputedStyle(document.documentElement).getPropertyValue("--pub") : "#fff",
+    fillColor: color, fillOpacity: .95
+  });
+}
+
+async function api(body) {
+  const r = await fetch("/map/api", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(Object.assign({ initData: tg ? tg.initData : "" }, body))
+  });
+  return r.json();
+}
+
+async function load() {
+  const css = getComputedStyle(document.documentElement);
+  let data;
+  try { data = await api({ action: "view" }); }
+  catch (e) { data = { error: "Нет связи. Попробуйте ещё раз." }; }
+  if (data.error) {
+    document.getElementById("empty").style.display = "block";
+    document.getElementById("empty").innerHTML = "<b>" + esc(data.error) + "</b>";
+    return;
+  }
+  layer.clearLayers();
+  addLink = data.add || "";
+  const points = [];
+  data.visited.forEach(p => {
+    pin(p.lat, p.lon, css.getPropertyValue("--seen"))
+      .bindPopup(`<h3>${esc(p.name)}</h3><span class="tag">${esc(p.country)} · из канала «Акцент»</span>`)
+      .addTo(layer);
+    points.push([p.lat, p.lon]);
+  });
+  data.mine.forEach(p => {
+    const m = pin(p.lat, p.lon, css.getPropertyValue("--mine"), p.published);
+    m.bindPopup(`<h3>${esc(p.name)}</h3>` + (p.story ? `<p>${esc(p.story)}</p>` : "") +
+      (p.published ? `<span class="tag">📢 вышло в канале</span><br>` : "") +
+      `<button class="del" data-id="${p.id}">Удалить с карты</button>`);
+    m.addTo(layer);
+    points.push([p.lat, p.lon]);
+  });
+  document.getElementById("n-mine").textContent = data.mine.length;
+  document.getElementById("n-seen").textContent = data.visited.length;
+  document.getElementById("empty").style.display = points.length ? "none" : "block";
+  if (points.length === 1) map.setView(points[0], 11);
+  else if (points.length) map.fitBounds(points, { padding: [40, 40], maxZoom: 12 });
+}
+
+map.on("popupopen", e => {
+  const btn = e.popup.getElement().querySelector(".del");
+  if (!btn) return;
+  btn.onclick = async () => {
+    const go = () => api({ action: "delete", id: Number(btn.dataset.id) }).then(load);
+    if (tg && tg.showConfirm) tg.showConfirm("Удалить место с карты?", ok => ok && go());
+    else if (confirm("Удалить место с карты?")) go();
+  };
+});
+
+if (tg && tg.MainButton) {
+  tg.MainButton.setText("➕ Добавить место");
+  tg.MainButton.show();
+  tg.MainButton.onClick(() => {
+    if (addLink) { tg.openTelegramLink(addLink); tg.close(); }
+  });
+}
+load();
+</script>
+</body>
+</html>

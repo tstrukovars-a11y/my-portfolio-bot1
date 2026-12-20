@@ -1174,6 +1174,16 @@ async def publish_next(bot: Bot, only: str = None, lead: str = None,
         safe_link = genetics.normalize_link(link)
         if safe_link:
             rows.append([InlineKeyboardButton(text="🔗 Подробнее", url=safe_link)])
+        # Где это на карте — сразу под ссылкой: это первое, что ищут после
+        # «хочу туда». Рядом — своя карта читателя (travel_map.py).
+        if section == "travel":
+            try:
+                import travel_map
+                geo = await database.get_travel_place(item_id)
+                if geo:
+                    rows.append(await travel_map.post_row(item_id, geo[0], geo[1]))
+            except Exception as e:
+                logging.warning(f"Дайджест: кнопка карты не встала: {e}")
         # Делимся каналом, а не отдельным постом: ссылка на пост приводит
         # читателя к одной записи, ссылка на канал — к подписке.
         # Ссылка на профильный справочник: пост — подборка, а всё остальное

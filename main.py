@@ -54,6 +54,7 @@ import advcake
 import citynews
 import weather
 import book_find
+import travel_map
 import invite_card
 import commands
 import content_plan
@@ -263,6 +264,30 @@ def make_handle_ping(bot: Bot, dp: Dispatcher):
                 code, result = await wishlist.handle_api(body)
             except Exception as e:
                 logging.exception(f"Ёлка: запрос страницы упал: {e}")
+                code, result = 500, {"error": "Что-то сломалось, попробуйте ещё раз"}
+            payload = json.dumps(result, ensure_ascii=False).encode("utf-8")
+            response = (
+                f"HTTP/1.1 {code} OK\r\n"
+                f"Content-Type: application/json; charset=utf-8\r\n"
+                f"Content-Length: {len(payload)}\r\n"
+                f"Connection: close\r\n\r\n"
+            ).encode('utf-8') + payload
+
+        elif path == "/map" and method == "GET":
+            body_bytes = travel_map.page()
+            response = (
+                f"HTTP/1.1 200 OK\r\n"
+                f"Content-Type: text/html; charset=utf-8\r\n"
+                f"Cache-Control: no-cache\r\n"
+                f"Content-Length: {len(body_bytes)}\r\n"
+                f"Connection: close\r\n\r\n"
+            ).encode('utf-8') + body_bytes
+
+        elif path == "/map/api" and method == "POST":
+            try:
+                code, result = await travel_map.handle_api(body)
+            except Exception as e:
+                logging.exception(f"Карта: запрос страницы упал: {e}")
                 code, result = 500, {"error": "Что-то сломалось, попробуйте ещё раз"}
             payload = json.dumps(result, ensure_ascii=False).encode("utf-8")
             response = (
@@ -551,6 +576,12 @@ async def warm_up(bot: Bot):
             f"    Проверьте, жива ли база Postgres на Render и совпадает ли DATABASE_URL."
         )
 
+    # Карта мест: точки у мест канала и места читателей.
+    try:
+        await travel_map.ensure_tables()
+    except Exception as e:
+        logging.warning(f"Карта мест: таблицы не создались: {e}")
+
     # Свои картинки разделов — до первого показа меню.
     await banners.load()
 
@@ -735,6 +766,7 @@ async def main():
     dp.include_router(weather.router)
     dp.include_router(citynews.router)
     dp.include_router(book_find.router)
+    dp.include_router(travel_map.router)  # НОВОЕ: карта мест и рассказы читателей
     dp.include_router(invite_card.router)
     dp.include_router(commands.router)
     dp.include_router(content_plan.router)
