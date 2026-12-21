@@ -6,7 +6,7 @@
 купила одежду столько» … «оплатила за массаж столько. запланировать на
 сл пятницу повтор массажа».
 """
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -79,7 +79,9 @@ def test_длинный_план_разбирает_ии():
 
 @pytest.fixture
 def store(monkeypatch):
-    rows, events = {}, {}
+    class Rows(dict):
+        pass
+    rows, events = Rows(), {}
     seq = {"n": 0}
 
     async def add_item(owner, item):
@@ -135,7 +137,15 @@ def store(monkeypatch):
     async def today():
         return TODAY
     monkeypatch.setattr(M, "_today", today)
+    clock = {"now": datetime(2026, 12, 21, 13, 0)}
+
+    async def now():
+        return clock["now"]
+    monkeypatch.setattr(M, "_now", now)
+    import digest
+    monkeypatch.setattr(digest, "night_hold", AsyncMock(return_value=False))
     monkeypatch.setattr(config, "ADMIN_ID", 1)
+    rows.clock = clock
     return rows
 
 
@@ -218,3 +228,39 @@ def test_накануне_напоминает_с_адресом_меропри�
     text = bot.send_message.call_args.args[1]
     assert "⏰ <b>Завтра</b>: Подача работ" in text
     assert "🎨 Зимний свет" in text and "🏠 Петровка 12" in text
+
+
+def test_утро_в_семь_месяц_неделя_и_сегодня(store, settings):
+    """1 февраля 2027 — понедельник: месяц, неделя и день одним сообщением"""
+    feb1 = date(2027, 2, 1)
+    for t, d in [("10 числа заплатить за квартиру 40 тысяч", feb1),
+                 ("заплатить за интернет 900 сегодня", feb1),
+                 ("массаж в пятницу заплатить 4000", feb1),
+                 ("купила продукты 3500", date(2027, 1, 20))]:
+        for i in M.parse_entry(t, d):
+            run(M.add_item(1, i))
+    bot = SimpleNamespace(send_message=AsyncMock())
+    store.clock["now"] = datetime(2027, 2, 1, 6, 50)
+    run(M.check(bot))
+    assert bot.send_message.call_count == 0               # до семи молчит
+    store.clock["now"] = datetime(2027, 2, 1, 7, 5)
+    run(M.check(bot))
+    text = bot.send_message.call_args_list[0].args[1]
+    assert "📅 Февраль — плановый бюджет: 44 900 ₽" in text
+    assert "В январе потрачено: 3 500 ₽" in text
+    assert "🗓 Неделя 1–7 февраля: 4 900 ₽" in text
+    assert "☀️ Сегодня: 900 ₽" in text
+    run(M.check(bot))
+    assert bot.send_message.call_count == 1               # раз в день
+
+    # вторник: на сегодня ничего — сводки нет; приходит только вопрос
+    # про вчерашний интернет «Оплатили?»
+    store.clock["now"] = datetime(2027, 2, 2, 7, 0)
+    run(M.check(bot))
+    assert bot.send_message.call_count == 2
+    assert "Связь" in bot.send_message.call_args.args[1]
+    assert "Оплатили?" in bot.send_message.call_args.args[1]
+    store.clock["now"] = datetime(2027, 2, 5, 7, 0)
+    run(M.check(bot))
+    friday = bot.send_message.call_args.args[1]
+    assert friday.startswith("<b>☀️ Сегодня: 4 000 ₽</b>") and "Неделя" not in friday

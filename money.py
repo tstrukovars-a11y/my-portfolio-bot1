@@ -1041,12 +1041,96 @@ async def due_reminders(owner_id: int, today: date) -> list:
     return [i for i in items if i.get("notified_on") != today]
 
 
+# ═════════════════════════ утренняя сводка в 7:00 ═════════════════════════
+# Владелица: «напоминания на месяц с плановым бюджетом каждое первое
+# число. напоминание на неделю в понедельник. напоминание в 7 утра на
+# текущий день». Одно сообщение, а не три: первое число, выпавшее на
+# понедельник, иначе будило бы тремя подряд.
+
+MORNING_HOUR = 7
+DAY_KEY, WEEK_KEY, MONTH_KEY = "money_day_sent", "money_week_sent", "money_month_sent"
+
+
+async def _now():
+    import digest
+    return await digest._local_now()
+
+
+def _block(head: str, items: list, today: date, with_total: bool = True) -> list:
+    pay = [i for i in items if i["kind"] == "plan"]
+    title = f"{head}: {totals(pay)}" if with_total and pay else head
+    return [f"<b>{title}</b>"] + ["• " + item_line(i, today) for i in items]
+
+
+async def morning_text(owner_id: int, today: date, month: bool, week: bool) -> str:
+    parts = []
+    if month:
+        last = add_month(today, 1, 1) - timedelta(days=1)
+        items = await items_between(owner_id, today, last, ("plan", "step"), "open")
+        if items:
+            parts.append(_block(f"📅 {MONTHS_NOM[today.month - 1]} — плановый бюджет",
+                                items, today))
+        else:
+            parts.append([f"<b>📅 {MONTHS_NOM[today.month - 1]}</b>",
+                          "Платежей на месяц не запланировано."])
+        prev_first = add_month(today, -1, 1)
+        spent = await items_between(owner_id, prev_first, today - timedelta(days=1))
+        if spent:
+            parts[-1].append(f"В {MONTHS_IN[prev_first.month - 1]} потрачено: {totals(spent)}")
+    if week:
+        sunday = today + timedelta(days=6 - today.weekday())
+        items = await items_between(owner_id, today, sunday, ("plan", "step"), "open")
+        if items:
+            parts.append(_block(f"🗓 Неделя {today.day}–{sunday.day} "
+                                f"{MONTHS[sunday.month - 1]}", items, today))
+        elif not month:
+            parts.append(["<b>🗓 На этой неделе платежей нет</b>"])
+    items = await items_between(owner_id, today, today, ("plan", "step"), "open")
+    if items:
+        parts.append(_block("☀️ Сегодня", items, today))
+    if not parts:
+        return ""
+    return "\n\n".join("\n".join(p) for p in parts)
+
+
+async def morning(bot: Bot, owner: int, now) -> bool:
+    """В 7 утра по часам владелицы — один раз в день. Пропущенное утро
+    (бот перезапускался) догоняется до полудня, позже уже не к месту."""
+    today = now.date()
+    if not (MORNING_HOUR <= now.hour < 12):
+        return False
+    if await database.get_setting(DAY_KEY) == today.isoformat():
+        return False
+    month = today.day == 1 and await database.get_setting(MONTH_KEY) != today.strftime("%Y-%m")
+    week_stamp = f"{today.isocalendar()[0]}-{today.isocalendar()[1]}"
+    week = today.weekday() == 0 and await database.get_setting(WEEK_KEY) != week_stamp
+    text = await morning_text(owner, today, month, week)
+    if text:
+        try:
+            await bot.send_message(owner, text, reply_markup=_kb([_btn("💸 Мои деньги", "mn_home")]))
+        except Exception as e:
+            logging.warning(f"Деньги: утренняя сводка не ушла — {e}")
+            return False
+    await database.set_setting(DAY_KEY, today.isoformat())
+    if month:
+        await database.set_setting(MONTH_KEY, today.strftime("%Y-%m"))
+    if week:
+        await database.set_setting(WEEK_KEY, week_stamp)
+    return bool(text)
+
+
 async def check(bot: Bot) -> str:
     owner = config.ADMIN_ID
     if not owner:
         return "владелец не задан"
-    today = await _today()
-    sent = 0
+    now = await _now()
+    today = now.date()
+    # Сводка в 7:00 — личная и ожидаемая, её не держим до выпуска канала
+    # (он выходит около восьми). Остальное — после него, как раньше.
+    sent = int(await morning(bot, owner, now))
+    import digest
+    if await digest.night_hold():
+        return f"отправлено {sent}"
     for i in await due_reminders(owner, today):
         money = f" — <b>{fmt_money(i['amount'], i['currency'])}</b>" if i.get("amount") else ""
         text = f"⏰ <b>Завтра</b>: {html.escape(i['title'])}{money}"
@@ -1075,13 +1159,13 @@ async def check(bot: Bot) -> str:
 
 
 async def scheduler(bot: Bot):
-    """Раз в час, ночью молчит — как «График платежей»."""
+    """Каждые 10 минут, чтобы утренняя сводка пришла около 7:00, а не
+    «где-то в восьмом часу». Ночью молчит — как «График платежей»;
+    напоминания и вопросы отмечаются в базе и дважды не уходят."""
     await asyncio.sleep(240)
     while True:
         try:
-            import digest
-            if not await digest.night_hold():
-                await check(bot)
+            await check(bot)
         except Exception as e:
             logging.error(f"Деньги: обход не прошёл — {e}")
-        await asyncio.sleep(3600)
+        await asyncio.sleep(600)
