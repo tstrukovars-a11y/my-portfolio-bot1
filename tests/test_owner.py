@@ -108,7 +108,9 @@ def test_every_button_leads_somewhere_known():
              # разделов меню, расписание выпуска, разборы вопросами.
              "bill_home", "own_menu_show", "own_plan", "own_trees",
              # Посты с датой живут в timed.py.
-             "timed_home"}
+             "timed_home",
+             # «Мои деньги» — money.py, роутер включён в main первым.
+             "mn_home"}
     marks = [b.callback_data for row in owner.menu_kb().inline_keyboard
              for b in row]
     assert set(marks) <= known, f"некуда вести: {set(marks) - known}"

@@ -41,6 +41,7 @@ import owner
 import palmira
 import konkurs
 import bills
+import money
 import timed
 import art_channel
 import art_market
@@ -719,6 +720,9 @@ async def main():
     # Диагностика — первым роутером: она отвечает всем и должна
     # пережить поломку в любом другом разделе.
     dp.include_router(ping.router)
+    # «Мои деньги» — раньше всех, у кого есть ловушки на любой текст:
+    # пока раздел открыт, фраза владелицы — это запись, а не поиск книги.
+    dp.include_router(money.router)
     dp.include_router(news_channel.router)
     dp.include_router(content_edit.router)
     dp.include_router(planner.router)
@@ -831,6 +835,7 @@ async def main():
     asyncio.create_task(tg_watch.scheduler(bot))
     asyncio.create_task(checklist.scheduler(bot))
     asyncio.create_task(bills.scheduler(bot))
+    asyncio.create_task(money.scheduler(bot))
     asyncio.create_task(timed.scheduler(bot))
     asyncio.create_task(checkers.resume(bot))
 
