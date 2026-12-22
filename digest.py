@@ -695,6 +695,16 @@ def _split_caption(caption: str) -> tuple[str, str]:
     пробелу, чтобы слово не разрывалось посередине."""
     if len(caption) <= MAX_CAPTION:
         return caption, ""
+    # Сначала — по абзацам: продолжение с нового абзаца читается как
+    # продолжение, а с середины фразы — как обрыв.
+    blocks = caption.split("\n\n")
+    taken = []
+    for block in blocks:
+        if len("\n\n".join(taken + [block])) > MAX_CAPTION:
+            break
+        taken.append(block)
+    if taken and len(taken) < len(blocks) and len("\n\n".join(taken)) > MAX_CAPTION // 3:
+        return "\n\n".join(taken).rstrip(), "\n\n".join(blocks[len(taken):]).strip()
     head = caption[:MAX_CAPTION]
     cut = max(head.rfind("\n"), head.rfind(" "))
     if cut < MAX_CAPTION // 2:      # сплошной текст без пробелов — режем как есть
@@ -1164,7 +1174,8 @@ async def publish_next(bot: Bot, only: str = None, lead: str = None,
         # магазина дают четыре строки, и длинное описание выталкивало их
         # во второе сообщение — то есть реклама оставалась без маркировки.
         # Поэтому режем описание, а не пометку.
-        caption = _fit(f"{head}\n\n{body}", tail, bool(photo or video))
+        split = section in SPLIT_OK and not buy
+        caption = _fit(f"{head}\n\n{body}", tail, bool(photo or video) and not split)
 
         rows = []
         # Ссылку чиним перед тем, как ставить в кнопку: материалы, ввезённые
@@ -2132,6 +2143,15 @@ def _sport_fact(index: int) -> str:
 # заметка, а не публикация; глава по генетике без картинки — нормально.
 NEEDS_PHOTO = {"travel"}
 
+# Разделы, где длинный текст под фото не ждёт сокращения, а выходит
+# так же, как утренний выпуск: фото с началом текста, продолжение —
+# следующим сообщением, кнопки под концом. Новости медицины берутся из
+# чужих постов, и почти все они длиннее 1024 знаков: 22.12.2026 в
+# очереди стояли двенадцать, все отбракованы, и раздел не вышел.
+# Рекламных пометок здесь нет, поэтому разрыв поста ничего не ломает
+# (у книг пометка обязана стоять в самом объявлении — там режем).
+SPLIT_OK = {"genetics"}
+
 
 def _plural(n: int, one: str, few: str, many: str) -> str:
     """«1 знак», «904 знака», «905 знаков». Русские числительные требуют
@@ -2156,7 +2176,7 @@ def readiness(section: str, built) -> str:
     if not body:
         return "текст пустой"
 
-    limit = MAX_CAPTION if (photo or video) else MAX_MESSAGE
+    limit = MAX_CAPTION if (photo or video) and section not in SPLIT_OK else MAX_MESSAGE
     if len(body) > limit:
         over = len(body) - limit
         what = "подписи под фотографией" if (photo or video) else "сообщения"

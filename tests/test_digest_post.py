@@ -656,3 +656,33 @@ def test_разбор_медицины_открывается_людям_сам(
     body = inspect.getsource(digest._publish_slot)
     gen = body[body.index('if slot == "genetics"'):]
     assert 'tree.build("g")' in gen and 'save_tree(fresh, "live", "g")' in gen
+
+
+# --- длинная новость медицины под фото --------------------------------
+
+def test_long_medicine_news_goes_out_in_two_messages():
+    """22.12.2026: двенадцать новостей медицины в очереди, все длиннее
+    подписи под фото на 55–761 знак — и раздел не вышел. Теперь фото
+    уходит с началом текста, продолжение — вторым сообщением с кнопками."""
+    paras = [f"Абзац {k}. " + ("Исследование показало важную вещь. " * 9).strip() for k in range(6)]
+    body = "\n\n".join(paras)
+    assert 1500 < len(body) < digest.MAX_MESSAGE
+    built = ("Заголовок", body, "photo_id", None, "")
+    assert digest.readiness("genetics", built) == ""
+    assert "подписи под фотографией" in digest.readiness("books", built)   # книги по-прежнему ждут
+
+    sent = []
+
+    class Bot:
+        async def send_photo(self, chat, photo, caption, **kw):
+            sent.append(("photo", caption, kw.get("reply_markup")))
+            return "msg"
+
+        async def send_message(self, chat, text, **kw):
+            sent.append(("text", text, kw.get("reply_markup")))
+
+    run(digest._send(Bot(), 1, None, "⚕️ Новости медицины\n\n" + body, "photo_id", None, "KB"))
+    (k1, cap, kb1), (k2, rest, kb2) = sent
+    assert (k1, k2, kb1, kb2) == ("photo", "text", None, "KB")
+    assert len(cap) <= digest.MAX_CAPTION and cap.endswith(".")       # оборвано по абзацу
+    assert rest.startswith("Абзац") and cap + "\n\n" + rest == "⚕️ Новости медицины\n\n" + body
