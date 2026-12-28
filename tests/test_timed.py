@@ -34,3 +34,16 @@ def test_nonsense_is_refused():
     возможного: пост выйдет не тогда, и никто не узнает почему."""
     assert timed.parse_when("ерунда", NOW) is None
     assert timed.parse_when("27.11.2027 99:00", NOW) is None
+
+
+def test_часы_без_пояса_иначе_база_не_принимает(monkeypatch):
+    from datetime import datetime, timezone
+    import digest
+    import timed
+    from conftest import run
+
+    async def local():
+        return datetime.now(timezone.utc)
+
+    monkeypatch.setattr(digest, "_local_now", local)
+    assert run(timed._now()).tzinfo is None

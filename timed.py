@@ -93,8 +93,11 @@ def when_ru(moment: datetime) -> str:
 
 
 async def _now():
+    """Часы канала без пояса: колонка due_at — TIMESTAMP, и на времени с
+    поясом запрос падал каждую минуту (журнал, декабрь 2026) — ни один
+    пост не мог ни встать в очередь, ни выйти."""
     import digest
-    return await digest._local_now()
+    return (await digest._local_now()).replace(tzinfo=None)
 
 
 # ───────────────────────── кабинет ─────────────────────────
