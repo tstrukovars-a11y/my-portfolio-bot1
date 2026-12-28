@@ -2387,7 +2387,8 @@ async def refresh_times(bot: Bot = None) -> int:
         return 0
 
     fresh, dead = {}, {}
-    for tour in {t for _, t in waiting}:
+    # "show" — выставочные матчи (tennis_show), в источнике туров их нет.
+    for tour in {t for _, t in waiting if t in tennis_live.TOURS}:
         try:
             data = await tennis_live.fetch_scoreboard(tour)
             # Без big_only: отбор по величине турнира нужен ленте канала,
@@ -2458,6 +2459,8 @@ async def send_results(bot: Bot) -> int:
     # на одном матче подписчиков бывает десяток.
     cache = {}
     for user_id, match_id, tour, title in waiting:
+        if tour not in tennis_live.TOURS:
+            continue        # итога выставочного матча бот не знает
         key = (tour, match_id)
         if key not in cache:
             cache[key] = await _find_match(tour, match_id)
@@ -2613,11 +2616,15 @@ async def alerts_scheduler(bot: Bot):
                     continue
                 head = ("Начинается" if lead <= 0
                         else f"Начнётся через {lead} {_minutes_word(lead)}")
-                note = await _court_note(tour, match_id)
-                text = (f"🎾 <b>{html.escape(title or 'Матч')}</b>\n"
-                        + (f"<i>{html.escape(note)}</i>\n" if note else "")
-                        + f"\n{head}. Где смотреть:")
-                markup = InlineKeyboardMarkup(inline_keyboard=_watch_rows(tour))
+                if tour == "show":
+                    import tennis_show
+                    text, markup = await tennis_show.reminder(match_id, head)
+                else:
+                    note = await _court_note(tour, match_id)
+                    text = (f"🎾 <b>{html.escape(title or 'Матч')}</b>\n"
+                            + (f"<i>{html.escape(note)}</i>\n" if note else "")
+                            + f"\n{head}. Где смотреть:")
+                    markup = InlineKeyboardMarkup(inline_keyboard=_watch_rows(tour))
                 try:
                     await bot.send_message(user_id, text,
                                            reply_markup=markup,

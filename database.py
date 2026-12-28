@@ -361,6 +361,19 @@ async def init_db():
             PRIMARY KEY (user_id, match_id)
         )""")
 
+        # Выставочные матчи, вписанные владелицей: в источнике туров их
+        # нет. starts_at — UTC без пояса, как у напоминаний.
+        await conn.execute(f"""
+        CREATE TABLE IF NOT EXISTS {SCHEMA}.show_matches (
+            id SERIAL PRIMARY KEY,
+            players TEXT NOT NULL,
+            event TEXT NOT NULL DEFAULT '',
+            starts_at TIMESTAMP NOT NULL,
+            watch TEXT NOT NULL DEFAULT '',
+            posted BOOLEAN NOT NULL DEFAULT FALSE,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )""")
+
         # Третье уведомление — итог матча. Колонка отдельная от sent:
         # напоминание о начале и сообщение о конце — разные события, и
         # одно не должно гасить другое.
@@ -1491,6 +1504,64 @@ async def toggle_alert(user_id: int, match_id: str, tour: str,
         logging.error(f"Напоминание не сохранено: {e}")
         note_error("напоминание", e)
         return None, 0
+
+
+async def add_show_match(players: str, event: str, starts_at, watch: str):
+    """Номер нового выставочного матча; None — не сохранилось."""
+    async def write():
+        pool = await get_pool()
+        async with pool.acquire() as conn:
+            return await conn.fetchval(
+                f"INSERT INTO {SCHEMA}.show_matches "
+                "(players, event, starts_at, watch) VALUES ($1, $2, $3, $4) "
+                "RETURNING id", players, event, starts_at, watch)
+
+    try:
+        return await retry_write("выставочный матч", write)
+    except Exception as e:
+        logging.error(f"Выставочный матч не сохранён: {e}")
+        note_error("выставочный матч", e)
+        return None
+
+
+async def show_match(show_id: int):
+    try:
+        pool = await get_pool()
+        async with pool.acquire() as conn:
+            row = await conn.fetchrow(
+                f"SELECT players, event, starts_at, watch FROM {SCHEMA}.show_matches "
+                "WHERE id = $1", show_id)
+        return dict(row) if row else None
+    except Exception as e:
+        logging.error(f"Выставочный матч не прочитан: {e}")
+        return None
+
+
+async def claim_show_match(show_id: int):
+    """Отметить «в канале» и вернуть матч. None — уже выпущен."""
+    try:
+        pool = await get_pool()
+        async with pool.acquire() as conn:
+            row = await conn.fetchrow(
+                f"UPDATE {SCHEMA}.show_matches SET posted = TRUE "
+                "WHERE id = $1 AND NOT posted "
+                "RETURNING players, event, starts_at, watch", show_id)
+        return dict(row) if row else None
+    except Exception as e:
+        logging.error(f"Выставочный матч не отмечен: {e}")
+        return None
+
+
+async def release_show_match(show_id: int) -> None:
+    """Пост не ушёл — снять отметку, чтобы кнопка сработала ещё раз."""
+    try:
+        pool = await get_pool()
+        async with pool.acquire() as conn:
+            await conn.execute(
+                f"UPDATE {SCHEMA}.show_matches SET posted = FALSE WHERE id = $1",
+                show_id)
+    except Exception as e:
+        logging.error(f"Отметка выставочного матча не снята: {e}")
 
 
 async def timeless_alerts() -> int:

@@ -33,6 +33,7 @@ import books_seed
 import draws
 import draws_runner
 import tennis_alerts
+import tennis_show
 import tennis_h2h
 import tennis_champion
 import tennis_highlights
@@ -753,6 +754,7 @@ async def main():
     dp.include_router(travel_channel.router)
     dp.include_router(travel_spots.router)
     dp.include_router(books_seed.router)
+    dp.include_router(tennis_show.router)
     dp.include_router(tennis_alerts.router)
     dp.include_router(tennis_h2h.router)
     dp.include_router(draws.router)
